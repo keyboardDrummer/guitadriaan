@@ -1,0 +1,109 @@
+name: Site
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: node test/run.mjs
+
+  # Only main may deploy to GitHub Pages, so a pull request asks main to
+  # republish the site, which includes a preview of every open pull request.
+  # Closing a pull request republishes the site without that one.
+  # Pull requests from forks get no preview.
+  request-preview:
+    needs: test
+    if: >-
+      always() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (github.event.action == 'closed' || needs.test.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/site.yml?ref=main" --silent; then
+            echo "::notice::Previews start working once this workflow is on main"
+            exit 0
+          fi
+          gh workflow run site.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+  site:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: pages-site
+      cancel-in-progress: true
+    outputs:
+      prs: ${{ steps.build.outputs.prs }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prs=$(.github/build-site.sh "$RUNNER_TEMP/site")
+          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  # Needs "GitHub Actions" as the source in the repository's Settings > Pages.
+  deploy:
+    needs: site
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages-deploy
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  # Puts the preview link on each pull request, once.
+  preview-links:
+    needs: [site, deploy]
+    if: needs.site.outputs.prs != ''
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PRS: ${{ needs.site.outputs.prs }}
+          URL: ${{ needs.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          marker="<!-- pr-preview -->"
+          for number in $PRS; do
+            bodies=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${number}/comments?per_page=100" --jq '.[].body')
+            if [[ $bodies == *"$marker"* ]]; then continue; fi
+            gh pr comment "$number" --repo "$GITHUB_REPOSITORY" --body "🎸 **Try this pull request:** ${URL}pr/${number}/
+
+          The preview is updated shortly after each push, and removed when the pull request is closed.
+          ${marker}"
+          done
