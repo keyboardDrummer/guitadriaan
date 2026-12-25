@@ -4,6 +4,7 @@ import { GuitarDetector } from '../js/detector.js';
 import { quantize, toBars, estimateTempo } from '../js/rhythm.js';
 import { fingering, chordName } from '../js/guitar.js';
 import { demoNotes, render } from '../js/synth.js';
+import { TempoTracker } from '../js/tempo.js';
 import { ETUDE, Follower, performance, songBars } from '../js/song.js';
 
 let seed = 1;
@@ -171,6 +172,40 @@ test('the study is followed by ear, wrong notes included', () => {
   assert.ok(f.done, `stopped at ${f.at}`);
   assert.ok(f.rightCount >= f.steps.length - 2, `${f.rightCount} right`);
   assert.deepEqual(f.state.flatMap((s, i) => (s.wrong.length ? [[i, s.wrong.map((w) => w.midis)]] : [])), [[13, [[65]]], [60, [[70]]]]);
+});
+
+// Plays triplets with human timing errors; tempo is a function from note number to beats per minute.
+function track(tempo, count = 90, pause = null) {
+  const tracker = new TempoTracker();
+  let time = 1;
+  for (let i = 0; i < count; i++) {
+    if (i === pause) time += 1.5;
+    tracker.hear(i * 4, time + (random() - 0.5) * 0.03, i);
+    time += 60 / tempo(i) / 3;
+  }
+  return tracker;
+}
+
+test('steady playing gets no tempo marks, even after a pause', () => {
+  for (const bpm of [50, 84, 120]) {
+    const tracker = track(() => bpm, 90, 40);
+    assert.ok(Math.abs(tracker.bpm - bpm) < bpm * 0.06, `${tracker.bpm}`);
+    assert.equal(tracker.marks.size, 0);
+  }
+});
+
+test('speeding up and slowing down are marked where they happen', () => {
+  const marks = [...track((i) => (i < 30 ? 80 : i < 60 ? 100 : 80)).marks];
+  assert.ok(marks.some(([i, m]) => m.faster && i > 25 && i < 40), JSON.stringify(marks));
+  assert.ok(marks.some(([i, m]) => !m.faster && i > 55 && i < 70), JSON.stringify(marks));
+  assert.ok(marks.every(([i, m]) => m.faster === i < 50));
+});
+
+test('the line moves evenly, and waits when the player stops', () => {
+  const tracker = track(() => 60, 10);
+  const { tick, time } = tracker.points.at(-1);
+  assert.ok(Math.abs(tracker.position(time + 0.25, tick + 4) - tick - 3) < 0.4);
+  assert.equal(tracker.position(time + 3, tick + 4), tick + 4);
 });
 
 let failed = 0;

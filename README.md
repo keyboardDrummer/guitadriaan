@@ -5,7 +5,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 **Open it: https://keyboarddrummer.github.io/guitadriaan/**
 
 - Single notes, ringing arpeggios, chords, hammer-ons and slides
-- Play along with Tárrega's Study in E minor: the score waits for you, slides along, and marks wrong notes
+- Play along with Tárrega's Study in E minor: the score waits for you, slides along with your tempo, and marks wrong notes and tempo changes
 - Follows your own tempo, or records against a metronome
 - Big note display and tuner
 - Plays the written score back to you
@@ -31,6 +31,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 | File | Job |
 | --- | --- |
 | `js/detector.js` | Finds attacks by spectral flux, then pitch by YIN for single notes and a sparse harmonic fit for chords |
+| `js/tempo.js` | Follows the player's tempo through a known piece |
 | `js/song.js`, `js/songscore.js` | The study, following the player through it, and its sliding score |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |
 | `js/guitar.js` | Chord names and fingerings |

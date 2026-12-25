@@ -66,7 +66,7 @@ export class Follower {
       const once = Array.from({ length: to - from }, (_, i) => from + i);
       return repeats ? [...once, ...once] : once;
     });
-    this.steps = order.flatMap((bar, visit) => this.bars[bar].map((step, index) => ({ bar, index, visit, step, midis: stepMidis(step) })));
+    this.steps = order.flatMap((bar, visit) => this.bars[bar].map((step, index) => ({ bar, index, visit, step, tick: visit * song.beats * 12 + step.tick, midis: stepMidis(step) })));
     this.restart();
   }
 
@@ -159,13 +159,17 @@ export class Follower {
   }
 }
 
-// The song as timed notes for the synthesiser. `slips` maps a step number to a wrong pitch played first.
-export function performance(song, { start = 0.5, slips = {} } = {}) {
-  const tick = 60 / song.bpm / 12;
+// The song as timed notes for the synthesiser. `slips` maps a step number to a wrong pitch played first,
+// `pace` maps a bar number to how much faster it is played from there on.
+export function performance(song, { start = 0.5, slips = {}, pace = {} } = {}) {
+  let tick = 0;
+  let speed = 1;
   const notes = [];
   let time = start;
   let count = 0;
-  for (const bar of songBars(song)) {
+  for (const [number, bar] of songBars(song).entries()) {
+    speed = pace[number] ?? speed;
+    tick = 60 / (song.bpm * speed) / 12;
     const barStart = time;
     let late = 0;
     for (const step of bar) {

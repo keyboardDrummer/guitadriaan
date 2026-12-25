@@ -21,6 +21,7 @@ function canvas(el, width) {
   return ctx;
 }
 
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LINES = { strokeStyle: 'var(--staff)', fillStyle: 'var(--staff)' };
 
 export class SongScore {
@@ -48,6 +49,12 @@ export class SongScore {
     end.className = 'after';
     this.root.replaceChildren(head, ...this.bars, end);
     this.drawn = [];
+    this.places = []; // per bar, the [tick, x] of each note
+    this.line = document.createElement('i');
+    this.line.className = 'line';
+    this.line.hidden = true;
+    this.x = null;
+    this.root.append(this.line);
     this.update(false);
   }
 
@@ -78,25 +85,49 @@ export class SongScore {
     return shown;
   }
 
-  update(smooth = true) {
+  // Moves the line to a position in ticks, and the score along with it.
+  moveLine(tick) {
+    const length = this.song.beats * 12;
+    const visit = Math.min(Math.floor(tick / length), this.follower.steps.at(-1).visit);
+    const { bar } = this.follower.steps.find((s) => s.visit === visit);
+    const inBar = tick - visit * length;
+    const places = [...this.places[bar], [length, this.bars[bar].offsetWidth]];
+    const after = Math.max(1, places.findIndex(([t]) => t > inBar));
+    const [[t0, x0], [t1, x1]] = [places[after - 1], places[after]];
+    const x = this.bars[bar].offsetLeft + x0 + ((x1 - x0) * Math.min(t1 - t0, inBar - t0)) / (t1 - t0);
+    // Glide over small corrections; jump only when far off.
+    const far = this.x === null || Math.abs(x - this.x) > 300;
+    this.x = far ? x : this.x + (x - this.x) * 0.3;
+    this.line.hidden = false;
+    this.line.style.transform = `translateX(${this.x}px)`;
+    if (!calm()) this.root.scrollLeft = this.x - this.root.clientWidth * 0.4;
+  }
+
+  hideLine() {
+    this.line.hidden = true;
+    this.x = null;
+  }
+
+  update(smooth = true, marks = new Map()) {
     const { steps, state, at, done } = this.follower;
     const visits = this.visits();
     this.bars.forEach((el, bar) => {
       const items = [];
       steps.forEach((s, i) => {
-        if (s.bar === bar && s.visit === visits[bar]) items.push({ step: s.step, ...state[i], next: i === at });
+        if (s.bar === bar && s.visit === visits[bar]) items.push({ step: s.step, ...state[i], next: i === at, mark: marks.get(i) });
       });
       const signature = JSON.stringify(items);
       if (this.drawn[bar] === signature) return;
       this.drawn[bar] = signature;
       this.drawBar(el, bar, items);
     });
+    // While the line is moving, the score follows that instead.
+    if (!this.line.hidden && !calm()) return;
     const target = done ? this.bars.at(-1) : this.root.querySelector('.next');
     if (!target) return;
     const box = this.root.getBoundingClientRect();
     const left = this.root.scrollLeft + target.getBoundingClientRect().left - box.left - box.width * 0.4;
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm ? 'smooth' : 'instant' });
+    this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm() ? 'smooth' : 'instant' });
   }
 
   drawBar(el, bar, items) {
@@ -181,6 +212,9 @@ export class SongScore {
     voices[1].draw(ctx, stave);
     voices[2].draw(ctx, tab);
     for (const part of [...beams, ...tuplets]) part.setContext(ctx).draw();
+    this.places[bar] = items.map(({ step }, i) => [step.tick, (upper[i].getAbsoluteX() + 6) * SCALE]);
+    ctx.setFont('sans-serif', 11, 'bold');
+    items.forEach(({ mark }, i) => mark && ctx.fillText(`${mark.faster ? '▲' : '▼'} ${mark.bpm}`, upper[i].getAbsoluteX(), HEIGHT - 5));
     for (const [note, mark] of marks) note.getSVGElement()?.classList.add(mark);
   }
 }

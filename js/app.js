@@ -4,6 +4,7 @@ import { chordName, octave, pitchClass } from './guitar.js';
 import { Score } from './score.js';
 import { demoNotes, render } from './synth.js';
 import { ETUDE, Follower, performance as perform } from './song.js';
+import { TempoTracker } from './tempo.js';
 import { SongScore } from './songscore.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,9 +28,11 @@ let written = { bpm: null, notes: [] };
 
 // Playing along with a piece, or free playing when null.
 let follower = null;
+const tempo = new TempoTracker();
 const songScore = new SongScore($('song'), (bar) => {
   if (session?.kind === 'demo') return;
   follower.restart(follower.steps.findIndex((s) => s.bar === bar));
+  tempo.reset();
   showProgress(false);
 });
 const beatsPerBar = () => (follower ? ETUDE.beats : settings.beats);
@@ -58,14 +61,28 @@ function redraw() {
 }
 
 function showProgress(smooth = true) {
-  songScore.update(smooth);
+  songScore.update(smooth, tempo.marks);
   const { rightCount, wrongCount, steps, done, at } = follower;
   const wrong = `${wrongCount} wrong ${wrongCount === 1 ? 'note' : 'notes'}`;
-  $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${wrong}`;
+  $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${tempo.bpm ? `♩ = ${Math.round(tempo.bpm)}, ` : ''}${wrong}`;
   updateButtons();
 }
 
+// Keeps the line moving at the player's tempo. `now` gives the time on the clock of the notes.
+function runLine(now) {
+  if (!follower) return;
+  const own = session;
+  const step = () => {
+    if (session !== own || !follower) return songScore.hideLine();
+    const next = follower.steps[follower.at];
+    if (next) songScore.moveLine(tempo.position(now(), next.tick));
+    requestAnimationFrame(step);
+  };
+  step();
+}
+
 function openMusic() {
+  tempo.reset();
   follower = settings.music === 'etude' ? new Follower(ETUDE, settings) : null;
   document.body.dataset.music = settings.music;
   showSettings();
@@ -127,7 +144,7 @@ function makeDetector(sampleRate, startTime, delay) {
         notes.push({ id: e.id, time, end: null, midis: e.midis });
         showNow(e.midis);
         if (follower) {
-          follower.hear(e);
+          if (follower.hear(e) === 'right') tempo.hear(follower.steps[follower.at - 1].tick, time, follower.at - 1);
           showProgress();
         }
       } else {
@@ -157,7 +174,10 @@ function begin(kind, message) {
   redraw();
   if (follower) {
     // Carry on where the player left off, unless that was the end.
-    if (follower.done || kind === 'demo') follower.restart();
+    if (follower.done || kind === 'demo') {
+      follower.restart();
+      tempo.reset();
+    }
     showProgress(false);
   }
   session = { kind, stop() {} };
@@ -223,6 +243,7 @@ async function listen() {
   const stopClick = click ? startClick() : null;
   track.onended = () => session === own && finish('The microphone was disconnected.');
   const own = session;
+  runLine(() => ctx.currentTime - delay);
   own.stop = () => {
     detector?.flush();
     node.port.onmessage = null;
@@ -314,11 +335,12 @@ function playSamples(samples, onEnd) {
 async function demo() {
   await audio();
   if (!follower) update({ mode: 'auto', beats: 4, grid: 'sixteenth' });
-  begin('demo', follower ? 'A synthesised guitar plays the study, with two wrong notes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
-  const samples = render(follower ? perform(ETUDE, { slips: { 13: 65, 60: 70 } }) : demoNotes(), ctx.sampleRate);
+  begin('demo', follower ? 'A synthesised guitar plays the study, with two wrong notes and some tempo changes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
+  const samples = render(follower ? perform(ETUDE, { slips: { 13: 65, 60: 70 }, pace: { 8: 1.2, 12: 0.95 } }) : demoNotes(), ctx.sampleRate);
   const detector = makeDetector(ctx.sampleRate, 0, 0);
   const player = playSamples(samples, () => session === own && finish('That was the demo. Now try your own guitar.'));
   const own = session;
+  runLine(() => ctx.currentTime - player.start);
   let sent = 0;
   let frame;
   const feed = () => {
@@ -403,6 +425,7 @@ $('clear').onclick = () => {
 };
 $('restart').onclick = () => {
   follower.restart();
+  tempo.reset();
   showProgress();
 };
 const changeMusic = (change) => {
