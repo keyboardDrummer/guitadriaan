@@ -40,6 +40,13 @@ python3 -m http.server 8000
 node test/run.mjs
 ```
 
+## Pull request previews
+
+Every pull request from a branch in this repository is published at
+`https://keyboarddrummer.github.io/guitadriaan/pr/<number>/` once its tests pass, and a comment on the
+pull request links to it. The preview is updated on each push and removed when the pull request is closed.
+Merging to `main` updates the real site. See `.github/workflows/site.yml`.
+
 ## Licence
 
 MIT. Includes [VexFlow](https://github.com/0xfe/vexflow) (MIT) and [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (OFL 1.1); see `vendor/`.
