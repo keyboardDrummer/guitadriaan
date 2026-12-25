@@ -36,6 +36,12 @@
 
 <main>
   <section class="settings" aria-label="Settings">
+    <label>Music
+      <select id="music">
+        <option value="free">Free playing</option>
+        <option value="etude">Tárrega: Study in E minor</option>
+      </select>
+    </label>
     <label>Rhythm
       <select id="mode">
         <option value="auto">Follow my tempo</option>
@@ -46,33 +52,38 @@
       <label for="bpm">Beats per minute</label>
       <span class="pair"><input id="bpm" type="number" min="40" max="220" inputmode="numeric"><button id="tap">Tap</button></span>
     </div>
-    <label>Time signature
+    <label class="free-only">Time signature
       <select id="beats"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option></select>
     </label>
-    <label>Shortest note
+    <label class="free-only">Shortest note
       <select id="grid">
         <option value="eighth">Eighths</option>
         <option value="sixteenth">Sixteenths</option>
         <option value="triplet">Eighth triplets</option>
       </select>
     </label>
-    <label>Note names
+    <label class="free-only">Note names
       <select id="names"><option value="sharps">Sharps ♯</option><option value="flats">Flats ♭</option></select>
     </label>
     <label>Sensitivity <input id="sensitivity" type="range" min="0" max="100"></label>
     <label id="device-field" hidden>Microphone <select id="device"></select></label>
     <label class="check click-only"><input id="click" type="checkbox"> Click sound (use headphones)</label>
+    <label class="check song-only"><input id="repeats" type="checkbox"> Play the repeats</label>
   </section>
 
   <section class="paper" aria-label="Score">
     <div class="bar">
-      <strong id="tempo">♩ = –</strong>
-      <span class="auto-only"><button id="half" title="Halve the tempo">½×</button><button id="double" title="Double the tempo">2×</button></span>
+      <strong id="tempo" class="free-only">♩ = –</strong>
+      <strong id="progress" class="song-only" role="status"></strong>
+      <span class="auto-only free-only"><button id="half" title="Halve the tempo">½×</button><button id="double" title="Double the tempo">2×</button></span>
       <span id="beats-row" class="click-only" aria-hidden="true"></span>
-      <span class="push"><button id="play">Play it back</button><button id="undo">Remove last note</button><button id="clear">Clear</button></span>
+      <span class="push song-only"><button id="restart">Start again</button></span>
+      <span class="push free-only"><button id="play">Play it back</button><button id="undo">Remove last note</button><button id="clear">Clear</button></span>
     </div>
-    <div id="score" role="img"></div>
-    <p id="empty">Your music appears here. Starting a new recording replaces the last one.</p>
+    <div id="score" class="free-only" role="img"></div>
+    <div id="song" class="song-only"></div>
+    <p id="song-key" class="song-only"><b class="played">Played</b> <b class="next">Next note</b> <b class="wrong">✕ Wrong note</b> Click a bar to start from there.</p>
+    <p id="empty" class="free-only">Your music appears here. Starting a new recording replaces the last one.</p>
   </section>
 </main>
 

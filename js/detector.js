@@ -322,11 +322,19 @@ export class GuitarDetector {
     const binHz = sr / this.chordFFT.n;
     const midis = this.identify(from, len, after, before, binHz);
     if (!midis.length) return;
+    // A second opinion for callers that know what to expect: only what this attack added. It finds
+    // quiet notes under a loud ringing bass, but is less sure about the same note played again.
+    const gains = spectralPeaks(after, binHz, before);
+    const added = this.gained(after, before, midis, binHz) ? midis : polyphonic(gains);
+    const gainedAt = (midi) => {
+      const f0 = midiToFreq(midi);
+      return gains.some((p) => p.amp > 0.35 && Math.abs(p.freq / f0 - 1) < 0.02);
+    };
 
     let peak = 0;
     for (const l of this.levels) peak = Math.max(peak, l);
     if (this.current) this.end(sample);
-    this.emit(sample, midis, peak);
+    this.emit(sample, midis, peak, { added, gainedAt });
   }
 
   identify(from, len, after, before, binHz) {
@@ -343,6 +351,19 @@ export class GuitarDetector {
     }
     const peaks = spectralPeaks(after, binHz, added > all * 0.05 ? before : null);
     return polyphonic(peaks);
+  }
+
+  // Did the attack make these notes' own partials clearly louder?
+  gained(after, before, midis, binHz) {
+    let now = 0;
+    let then = 0;
+    for (const midi of midis) {
+      for (let h = 1; h <= 6; h++) {
+        now += peakNear(after, h * midiToFreq(midi), binHz) ** 2;
+        then += peakNear(before, h * midiToFreq(midi), binHz) ** 2;
+      }
+    }
+    return now > then * 1.8;
   }
 
   singlePitch(from, len) {
@@ -385,7 +406,7 @@ export class GuitarDetector {
     const { sample } = this.bend;
     this.bend = null;
     this.end(sample);
-    this.emit(sample, [midi], this.levels.at(-1), true);
+    this.emit(sample, [midi], this.levels.at(-1), { legato: true });
   }
 
   trackEnd(now, level) {
@@ -396,9 +417,9 @@ export class GuitarDetector {
     if (c.quiet >= 4) this.end(now - 4 * this.hop);
   }
 
-  emit(sample, midis, peak, legato = false) {
+  emit(sample, midis, peak, details) {
     this.current = { id: ++this.id, midis, peak, quiet: 0 };
-    this.onEvent({ type: 'note', id: this.id, time: sample / this.sr, midis, velocity: peak, legato });
+    this.onEvent({ type: 'note', id: this.id, time: sample / this.sr, midis, velocity: peak, ...details });
   }
 
   end(sample) {

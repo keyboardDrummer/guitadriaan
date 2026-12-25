@@ -1,0 +1,185 @@
+// Pieces to play along with, and the logic that follows a player through them.
+import { OPEN_STRINGS } from './guitar.js';
+
+// Each bar: a bass note as [string, fret], then per triplet the frets on strings 1, 2 and 3.
+const arpeggio = (bass, ...beats) => ({ bass, beats });
+const E1 = arpeggio([6, 0], [0, 0, 0], [3, 0, 0], [3, 0, 0]);
+const AM = arpeggio([5, 0], [3, 1, 2], [2, 1, 2], [2, 1, 2]);
+const B7 = arpeggio([5, 2], [5, 4, 2], [3, 4, 2], [2, 4, 2]);
+
+export const ETUDE = {
+  title: 'Study in E minor, Francisco Tárrega',
+  key: 'Em',
+  beats: 3,
+  bpm: 84,
+  sections: [[0, 8], [8, 16]], // each is repeated
+  bars: [
+    E1,
+    AM,
+    B7,
+    arpeggio([6, 0], [7, 0, 0], [7, 0, 0], [7, 0, 0]),
+    E1,
+    AM,
+    B7,
+    { bass: [6, 0], ending: 0 },
+    arpeggio([6, 0], [0, 0, 0], [3, 0, 0], [7, 0, 0]),
+    arpeggio([5, 0], [7, 5, 5], [5, 5, 5], [8, 5, 5]),
+    arpeggio([4, 0], [2, 1, 2], [3, 1, 2], [5, 3, 5]),
+    arpeggio([6, 3], [5, 0, 0], [3, 0, 0], [7, 0, 0]),
+    E1,
+    AM,
+    B7,
+    { bass: [6, 0], ending: 12 }, // the closing chord is played as harmonics
+  ],
+};
+
+const place = (string, fret) => ({ string, fret, midi: OPEN_STRINGS[string - 1] + fret });
+
+// The bars of a song as steps: things played at one moment. Ticks are 12 to a quarter note.
+export function songBars(song) {
+  return song.bars.map((bar) => {
+    const bass = place(...bar.bass);
+    if (bar.ending !== undefined) {
+      return [
+        { tick: 0, dur: 12, notes: [place(1, 0)], bass, bassDur: 24 },
+        { tick: 12, dur: 12, notes: [1, 2, 3].map((s) => place(s, bar.ending)), harmonic: bar.ending === 12 },
+      ];
+    }
+    return bar.beats.flatMap((frets, beat) =>
+      frets.map((fret, i) => ({
+        tick: beat * 12 + i * 4,
+        dur: 4,
+        notes: [place(i + 1, fret)],
+        ...(beat + i === 0 && { bass, bassDur: 36 }),
+      })),
+    );
+  });
+}
+
+export const stepMidis = (step) => [...step.notes, ...(step.bass ? [step.bass] : [])].map((n) => n.midi).sort((a, b) => a - b);
+
+// Follows a player through the steps. The score waits: it only moves on when notes are right.
+export class Follower {
+  constructor(song, { repeats = false } = {}) {
+    this.bars = songBars(song);
+    const order = song.sections.flatMap(([from, to]) => {
+      const once = Array.from({ length: to - from }, (_, i) => from + i);
+      return repeats ? [...once, ...once] : once;
+    });
+    this.steps = order.flatMap((bar, visit) => this.bars[bar].map((step, index) => ({ bar, index, visit, step, midis: stepMidis(step) })));
+    this.restart();
+  }
+
+  restart(at = 0) {
+    this.at = at;
+    this.state = this.steps.map(() => ({ played: false, wrong: [] }));
+    this.recent = []; // what was heard since the last right note
+    this.heardCount = 0;
+    this.lastTime = -Infinity;
+  }
+
+  get done() {
+    return this.at >= this.steps.length;
+  }
+
+  get rightCount() {
+    return this.state.filter((s) => s.played).length;
+  }
+
+  get wrongCount() {
+    return this.state.reduce((sum, s) => sum + s.wrong.length, 0);
+  }
+
+  fits(index, midis) {
+    const step = this.steps[index];
+    if (!step) return false;
+    if (midis.some((m) => step.midis.includes(m))) return true;
+    // Octaves blur together when several strings sound at once, and harmonics may be played as plain notes.
+    return step.midis.length > 1 && midis.some((m) => step.midis.some((s) => Math.abs(s - m) === 12));
+  }
+
+  // Takes a note event from the detector. Returns 'right', 'wrong', or null when the sound tells
+  // us nothing certain.
+  hear({ midis, added = midis, gainedAt = () => false, time = 0, legato = false }) {
+    if (this.done) return null;
+    const fits = (index) => this.fits(index, midis) || this.fits(index, added);
+    if (fits(this.at)) return this.accept(this.at, time);
+    // One string plucked can be heard twice.
+    if (time - this.lastTime < 0.12 && this.at > 0 && fits(this.at - 1)) return null;
+    // This piece has no slurs, so an unexpected pitch change is a string ringing on.
+    if (legato) return null;
+
+    // What should still be sounding: the last note on each string.
+    const past = this.steps.slice(Math.max(0, this.at - 9), this.at);
+    const bass = past.findLast((s) => s.step.bass)?.step.bass.midi;
+    const ringing = new Set([bass, ...past.slice(-3).flatMap((s) => s.midis)]);
+    const strange = added.filter((m) => !ringing.has(m) && !ringing.has(m - 12));
+    // Only old strings were recognised, or a phantom whose overtones are the expected note: check
+    // whether the expected note itself is in there.
+    const phantom = (low, midi) => [12, 19, 24, 28, 31].includes(midi - low);
+    const here = this.steps[this.at].midis;
+    if (here.some((m) => gainedAt(m) && strange.every((s) => phantom(s, m)))) return this.accept(this.at, time);
+    // A single note that was left out, or not heard.
+    if (fits(this.at + 1)) return this.accept(this.at + 1, time);
+    // A new bass note or chord is unmistakable, even after two missing notes.
+    for (const index of [this.at + 2, this.at + 3]) {
+      const target = this.steps[index]?.midis ?? [];
+      const sure = target.filter((m) => added.includes(m) && !ringing.has(m));
+      if (target.length > 1 && (sure.length > 1 || sure.includes(target[0]))) return this.accept(index, time);
+    }
+
+    // Anywhere else only counts when at least three of the last four notes fit there.
+    const heard = [...midis, ...added];
+    const trail = [...this.recent.slice(-3), heard];
+    if (trail.length >= 3) {
+      for (const jump of [2, -1, 3, -2, 4, -3, 5, -4, 6, -5, 7, -6, 8, 9, 10, 11, 12]) {
+        const end = this.at + jump;
+        const from = end - trail.length + 1;
+        const fit = trail.map((t, i) => this.fits(from + i, t));
+        if (!fit.at(-1) || fit.filter(Boolean).length < 3) continue;
+        const { wrong } = this.state[this.at];
+        while (wrong.length && wrong.at(-1).trail > this.heardCount - trail.length + 1) wrong.pop();
+        fit.forEach((ok, i) => ok && (this.state[from + i].played = true));
+        return this.accept(end, time);
+      }
+    }
+    this.recent.push(heard);
+    this.heardCount++;
+    if (!strange.length) return null;
+    this.state[this.at].wrong.push({ midis: strange, trail: this.heardCount });
+    return 'wrong';
+  }
+
+  accept(index, time) {
+    this.state[index].played = true;
+    this.at = index + 1;
+    this.recent = [];
+    this.lastTime = time;
+    return 'right';
+  }
+}
+
+// The song as timed notes for the synthesiser. `slips` maps a step number to a wrong pitch played first.
+export function performance(song, { start = 0.5, slips = {} } = {}) {
+  const tick = 60 / song.bpm / 12;
+  const notes = [];
+  let time = start;
+  let count = 0;
+  for (const bar of songBars(song)) {
+    const barStart = time;
+    let late = 0;
+    for (const step of bar) {
+      const at = () => barStart + late + step.tick * tick;
+      if (slips[count] !== undefined) {
+        notes.push({ time: at(), duration: 4 * tick, midis: [slips[count]] });
+        late += 4 * tick;
+      }
+      const ring = step.dur === 4 ? 12 - (step.tick % 12) : step.dur;
+      notes.push({ time: at(), duration: ring * tick, midis: step.notes.map((n) => n.midi) });
+      if (step.bass) notes.push({ time: at(), duration: step.bassDur * tick, midis: [step.bass.midi] });
+      count++;
+    }
+    time = barStart + late + song.beats * 12 * tick;
+  }
+  return notes;
+}
