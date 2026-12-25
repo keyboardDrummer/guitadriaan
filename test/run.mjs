@@ -5,6 +5,7 @@ import { quantize, toBars, estimateTempo } from '../js/rhythm.js';
 import { fingering, chordName } from '../js/guitar.js';
 import { demoNotes, render } from '../js/synth.js';
 import { TempoTracker } from '../js/tempo.js';
+import { Calibration } from '../js/calibrate.js';
 import { ETUDE, Follower, performance, songBars } from '../js/song.js';
 
 let seed = 1;
@@ -12,12 +13,12 @@ const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
-function listen(audio, sampleRate) {
+function listen(audio, sampleRate, options) {
   const notes = [];
   const detector = new GuitarDetector(sampleRate, (e) => {
     if (e.type === 'note') notes.push({ ...e, end: null });
     if (e.type === 'end') notes.find((n) => n.id === e.id).end = e.time;
-  });
+  }, options);
   for (let i = 0; i < audio.length; i += 512) detector.push(audio.subarray(i, i + 512));
   detector.flush();
   return notes;
@@ -206,6 +207,31 @@ test('the line moves evenly, and waits when the player stops', () => {
   const { tick, time } = tracker.points.at(-1);
   assert.ok(Math.abs(tracker.position(time + 0.25, tick + 4) - tick - 3) < 0.4);
   assert.equal(tracker.position(time + 3, tick + 4), tick + 4);
+});
+
+test('setting up learns the level and tuning, and then ignores quieter sounds', () => {
+  const tune = [52, 57, 55, 59, 64, 60].map((m, i) => ({ time: 0.8 + i * 0.8, duration: 0.75, midis: [m] }));
+  // A guitar tuned 30 cents low is the same recording at a slower rate.
+  const low = render(tune, 48000 * 2 ** (30 / 1200), random);
+  const calibration = new Calibration();
+  let profile = null;
+  const detector = new GuitarDetector(48000, (e) => (profile ??= calibration.hear(e)));
+  detector.push(low);
+  assert.ok(profile, 'finished');
+  assert.ok(Math.abs(profile.cents + 30) <= 4, `${profile.cents} cents`);
+  assert.deepEqual(listen(low, 48000, profile).map((n) => n.midis[0]), tune.map((n) => n.midis[0]));
+  const faint = low.map((v) => v * 0.08);
+  assert.equal(listen(faint, 48000, { ...profile, sensitivity: 0.9 }).length, 0);
+  assert.equal(listen(faint, 48000, { cents: -30, sensitivity: 0.9 }).length, tune.length);
+});
+
+test('knocks before the guitar do not spoil setting up', () => {
+  const event = (velocity, purity) => ({ type: 'note', midis: [60], velocity, purity });
+  const calibration = new Calibration();
+  for (let i = 0; i < 4; i++) assert.equal(calibration.hear(event(0.01, 0.9)), null);
+  assert.equal(calibration.hear(event(0.1, 0.3)), null);
+  for (let i = 0; i < 4; i++) assert.equal(calibration.hear(event(0.1, 0.95)), null);
+  assert.ok(calibration.hear(event(0.08, 0.95)).minLevel > 0.01);
 });
 
 let failed = 0;

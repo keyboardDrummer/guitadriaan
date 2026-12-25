@@ -13,7 +13,8 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 
 ## Tips
 
-- Sit close to the microphone. If notes are missed, raise the sensitivity.
+- The first time, you play five single notes so the app learns your guitar's volume, sound and tuning. After that it ignores softer sounds and sounds unlike a guitar. Choose "Set up microphone again" after moving or changing guitars.
+- If soft notes are missed, raise the sensitivity.
 - If the tempo comes out twice too fast or slow, use the ½× and 2× buttons.
 - Choose "Eighth triplets" for triplet or shuffle rhythms.
 - Use headphones when the metronome click is on.
@@ -33,6 +34,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 | `js/detector.js` | Finds attacks by spectral flux, then pitch by YIN for single notes and a sparse harmonic fit for chords |
 | `js/tempo.js` | Follows the player's tempo through a known piece |
 | `js/song.js`, `js/songscore.js` | The study, following the player through it, and its sliding score |
+| `js/calibrate.js` | Learns the guitar's level, sound and tuning from the first notes |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |
 | `js/guitar.js` | Chord names and fingerings |
 | `js/score.js` | Drawing the score |
