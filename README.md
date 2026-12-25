@@ -6,7 +6,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 
 - Single notes, ringing arpeggios, chords, hammer-ons and slides
 - Follows your own tempo, or records against a metronome
-- Big note display, tuner and a fretboard showing where the note is
+- Big note display and tuner
 - Plays the written score back to you
 - All sound is analysed in the browser; nothing is uploaded
 
@@ -30,7 +30,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 | `js/detector.js` | Finds attacks by spectral flux, then pitch by YIN for single notes and a sparse harmonic fit for chords |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |
 | `js/guitar.js` | Chord names and fingerings |
-| `js/score.js`, `js/fretboard.js` | Drawing |
+| `js/score.js` | Drawing the score |
 | `js/app.js` | Microphone, metronome, playback and controls |
 
 There is no build step. Serve the folder and open it, and run the tests with Node:

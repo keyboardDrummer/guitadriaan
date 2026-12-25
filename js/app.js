@@ -2,12 +2,10 @@ import { GuitarDetector } from './detector.js';
 import { quantize, toBars } from './rhythm.js';
 import { chordName, octave, pitchClass } from './guitar.js';
 import { Score } from './score.js';
-import { Fretboard } from './fretboard.js';
 import { demoNotes, render } from './synth.js';
 
 const $ = (id) => document.getElementById(id);
 const score = new Score($('score'));
-const neck = new Fretboard($('neck'));
 
 const SAVED = ['mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'click'];
 let settings = { mode: 'auto', bpm: 90, beats: 4, grid: 'sixteenth', names: 'sharps', sensitivity: 50, click: true };
@@ -79,7 +77,6 @@ function showNow(midis) {
   $('note').classList.toggle('idle', !midis?.length);
   $('octave').textContent = midis?.length === 1 ? octave(midis[0]) : '';
   $('detail').textContent = midis?.length > 1 ? label(midis) : '';
-  neck.show(midis, flats());
 }
 
 function showFrame({ level, midi, cents }) {
