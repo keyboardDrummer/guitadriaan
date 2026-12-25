@@ -3,7 +3,7 @@
 import { fingering } from './guitar.js';
 import { SHARP_KEYS } from './score.js';
 
-const HEIGHT = 282;
+const HEIGHT = 294;
 const TOP = 40;
 const TAB_TOP = 152;
 const SCALE = 1.2;
