@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guitadriaan</title>
+<meta name="description" content="Play guitar into your microphone and see the notes and rhythm written down as you play.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="vendor/vexflow.js" defer></script>
+<script src="js/app.js" type="module"></script>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Guitadriaan</h1>
+    <p>Play your guitar and see the notes and rhythm written down.</p>
+  </div>
+
+  <div class="stage">
+    <div class="now">
+      <div class="big"><span id="note">–</span><sub id="octave"></sub></div>
+      <p id="detail"></p>
+      <div id="tuner"><div class="scale"><i id="needle"></i></div><span id="cents"></span></div>
+    </div>
+    <div class="controls">
+      <button id="listen" class="main">Start listening</button>
+      <button id="demo">Hear a demo</button>
+      <div class="meter" title="Input level"><i id="level"></i></div>
+      <p id="status" role="status"></p>
+    </div>
+  </div>
+
+  <svg id="neck" role="img" aria-label="Guitar neck showing the current notes"></svg>
+</header>
+
+<main>
+  <section class="settings" aria-label="Settings">
+    <label>Rhythm
+      <select id="mode">
+        <option value="auto">Follow my tempo</option>
+        <option value="click">Use a metronome</option>
+      </select>
+    </label>
+    <div class="field click-only">
+      <label for="bpm">Beats per minute</label>
+      <span class="pair"><input id="bpm" type="number" min="40" max="220" inputmode="numeric"><button id="tap">Tap</button></span>
+    </div>
+    <label>Time signature
+      <select id="beats"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option></select>
+    </label>
+    <label>Shortest note
+      <select id="grid">
+        <option value="eighth">Eighths</option>
+        <option value="sixteenth">Sixteenths</option>
+        <option value="triplet">Eighth triplets</option>
+      </select>
+    </label>
+    <label>Note names
+      <select id="names"><option value="sharps">Sharps ♯</option><option value="flats">Flats ♭</option></select>
+    </label>
+    <label>Sensitivity <input id="sensitivity" type="range" min="0" max="100"></label>
+    <label id="device-field" hidden>Microphone <select id="device"></select></label>
+    <label class="check click-only"><input id="click" type="checkbox"> Click sound (use headphones)</label>
+  </section>
+
+  <section class="paper" aria-label="Score">
+    <div class="bar">
+      <strong id="tempo">♩ = –</strong>
+      <span class="auto-only"><button id="half" title="Halve the tempo">½×</button><button id="double" title="Double the tempo">2×</button></span>
+      <span id="beats-row" class="click-only" aria-hidden="true"></span>
+      <span class="push"><button id="play">Play it back</button><button id="undo">Remove last note</button><button id="clear">Clear</button></span>
+    </div>
+    <div id="score" role="img"></div>
+    <p id="empty">Your music appears here. Starting a new recording replaces the last one.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Sound is analysed in your browser and never leaves your device. Works best in standard tuning, close to the microphone, one clear note or chord at a time.</p>
+  <p><a href="https://github.com/keyboardDrummer/guitadriaan">Source on GitHub</a></p>
+</footer>
+</body>
+</html>

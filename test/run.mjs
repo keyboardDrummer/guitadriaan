@@ -1,0 +1,146 @@
+// Run with: node test/run.mjs
+import assert from 'node:assert/strict';
+import { GuitarDetector } from '../js/detector.js';
+import { quantize, toBars, estimateTempo } from '../js/rhythm.js';
+import { fingering, chordName } from '../js/guitar.js';
+import { demoNotes, render } from '../js/synth.js';
+
+let seed = 1;
+const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const tests = [];
+const test = (name, fn) => tests.push([name, fn]);
+
+function listen(audio, sampleRate) {
+  const notes = [];
+  const detector = new GuitarDetector(sampleRate, (e) => {
+    if (e.type === 'note') notes.push({ ...e, end: null });
+    if (e.type === 'end') notes.find((n) => n.id === e.id).end = e.time;
+  });
+  for (let i = 0; i < audio.length; i += 512) detector.push(audio.subarray(i, i + 512));
+  detector.flush();
+  return notes;
+}
+
+// Plays a rhythm in ticks with human timing errors and returns the detected-note shape.
+function perform(durations, bpm, { jitter = 0.012, drift = 0 } = {}) {
+  let time = 1;
+  let tempo = bpm;
+  return durations.map((d) => {
+    const start = time + (random() - 0.5) * 2 * jitter;
+    time += (d * 60) / tempo / 12;
+    tempo *= 1 + drift;
+    return { time: start, end: time - 0.01, midis: [60] };
+  });
+}
+
+for (const sampleRate of [44100, 48000]) {
+  test(`demo tune is transcribed exactly at ${sampleRate} Hz`, () => {
+    const played = demoNotes();
+    const heard = listen(render(played, sampleRate, random), sampleRate);
+    assert.deepEqual(heard.map((n) => n.midis), played.map((n) => n.midis));
+    const { notes, bpm } = quantize(heard);
+    assert.ok(Math.abs(bpm - 112) < 3, `tempo ${bpm}`);
+    assert.deepEqual(notes.slice(0, -1).map((n) => n.dur), played.slice(0, -1).map((n) => Math.round((n.duration * 112) / 5)));
+  });
+}
+
+test('silence and noise give no notes', () => {
+  assert.equal(listen(new Float32Array(96000), 48000).length, 0);
+  assert.equal(listen(Float32Array.from({ length: 144000 }, () => (random() - 0.5) * 0.02), 48000).length, 0);
+});
+
+const rhythms = {
+  quarters: [12, 12, 12, 12, 12, 12, 12, 12],
+  mixed: [12, 6, 6, 12, 12, 6, 6, 6, 6, 24, 12, 6, 6, 18, 6, 24],
+  sixteenths: [12, 3, 3, 3, 3, 12, 6, 3, 3, 12, 12, 6, 6, 12],
+};
+for (const [name, durations] of Object.entries(rhythms)) {
+  for (const bpm of [80, 100, 120]) {
+    test(`${name} at ${bpm} without a metronome`, () => {
+      const r = quantize(perform(durations, bpm));
+      assert.deepEqual(r.notes.slice(0, -1).map((n) => n.dur), durations.slice(0, -1));
+      assert.ok(Math.abs(r.bpm - bpm) < bpm * 0.05, `tempo ${r.bpm}`);
+    });
+    test(`${name} at ${bpm} with a metronome and 60 ms delay`, () => {
+      const r = quantize(perform(durations, bpm), { mode: 'click', bpm, anchor: 0.94 });
+      assert.deepEqual(r.notes.slice(0, -1).map((n) => n.dur), durations.slice(0, -1));
+    });
+  }
+}
+
+test('follows a player who speeds up', () => {
+  const durations = [...rhythms.mixed, ...rhythms.mixed];
+  const r = quantize(perform(durations, 90, { drift: 0.004 }));
+  assert.deepEqual(r.notes.slice(0, -1).map((n) => n.dur), durations.slice(0, -1));
+});
+
+test('triplets', () => {
+  const durations = [12, 4, 4, 4, 12, 8, 4, 12, 4, 4, 4, 24];
+  const r = quantize(perform(durations, 90), { grid: 'triplet' });
+  assert.deepEqual(r.notes.slice(0, -1).map((n) => n.dur), durations.slice(0, -1));
+});
+
+test('silence becomes a rest', () => {
+  const notes = perform([12, 12, 12, 12, 12, 12], 100).filter((_, i) => i !== 2);
+  const bars = toBars(quantize(notes, { mode: 'click', bpm: 100, anchor: 1 }).notes);
+  assert.deepEqual(bars[0].map((i) => [i.dur, !!i.midis]), [[12, true], [12, true], [12, false], [12, true]]);
+});
+
+test('bars are always full and tuplets complete', () => {
+  for (let run = 0; run < 600; run++) {
+    const grid = ['eighth', 'sixteenth', 'triplet'][run % 3];
+    const beats = [4, 3, 2][Math.floor(random() * 3)];
+    const step = { eighth: 6, sixteenth: 3, triplet: 4 }[grid];
+    let tick = 0;
+    const notes = Array.from({ length: 12 }, () => {
+      const room = step * (1 + Math.floor(random() * 14));
+      const note = { tick, dur: random() < 0.7 ? room : step, midis: [60] };
+      tick += room;
+      return note;
+    });
+    const bars = toBars(notes, { beats, grid });
+    for (const bar of bars) {
+      let t = 0;
+      const tuplets = {};
+      for (const item of bar) {
+        assert.equal(item.tick, t);
+        t += item.dur;
+        if (item.tuplet !== null) tuplets[item.tuplet] = (tuplets[item.tuplet] ?? 0) + item.dur;
+        else if (!item.full) assert.ok([3, 6, 9, 12, 18, 24, 36, 48].includes(item.dur), `length ${item.dur}`);
+      }
+      assert.equal(t, beats * 12);
+      for (const sum of Object.values(tuplets)) assert.equal(sum, 12);
+    }
+  }
+});
+
+test('fingerings', () => {
+  const frets = (midis, hand) => fingering(midis, hand).positions.map((p) => `${p.string}:${p.fret}`).join(' ');
+  assert.equal(frets([48, 52, 55, 60, 64]), '1:0 2:1 3:0 4:2 5:3');
+  assert.equal(frets([40, 47, 52, 56, 59, 64]), '1:0 2:0 3:1 4:2 5:2 6:0');
+  assert.equal(frets([40]), '6:0');
+  assert.equal(frets([88]), '1:24');
+});
+
+test('chord names', () => {
+  assert.equal(chordName([45, 52, 57, 60, 64]), 'Am');
+  assert.equal(chordName([43, 47, 50, 53]), 'G7');
+  assert.equal(chordName([40, 47]), 'E5');
+  assert.equal(chordName([47, 50, 55]), 'G/B');
+  assert.equal(chordName([60]), null);
+});
+
+test('tempo needs two notes', () => assert.equal(estimateTempo([1]), null));
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try {
+    fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}\n     ${e.message.split('\n').slice(0, 30).join('\n     ')}`);
+  }
+}
+console.log(`${tests.length - failed} of ${tests.length} passed`);
+process.exitCode = failed ? 1 : 0;

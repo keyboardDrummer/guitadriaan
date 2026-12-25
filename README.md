@@ -1,0 +1,45 @@
+# Guitadriaan
+
+Play guitar into your microphone and see the notes and rhythm written down as standard notation and tablature.
+
+**Open it: https://keyboarddrummer.github.io/guitadriaan/**
+
+- Single notes, ringing arpeggios, chords, hammer-ons and slides
+- Follows your own tempo, or records against a metronome
+- Big note display, tuner and a fretboard showing where the note is
+- Plays the written score back to you
+- All sound is analysed in the browser; nothing is uploaded
+
+## Tips
+
+- Sit close to the microphone. If notes are missed, raise the sensitivity.
+- If the tempo comes out twice too fast or slow, use the ½× and 2× buttons.
+- Choose "Eighth triplets" for triplet or shuffle rhythms.
+- Use headphones when the metronome click is on.
+
+## Limits
+
+- Standard tuning (E2 to E6), in 2/4, 3/4 or 4/4.
+- Single notes are far more reliable than chords. In full chords, a note that is an octave above another is sometimes left out.
+- Tablature positions are a guess: the same pitch can be played in several places.
+
+## How it works
+
+| File | Job |
+| --- | --- |
+| `js/detector.js` | Finds attacks by spectral flux, then pitch by YIN for single notes and a sparse harmonic fit for chords |
+| `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |
+| `js/guitar.js` | Chord names and fingerings |
+| `js/score.js`, `js/fretboard.js` | Drawing |
+| `js/app.js` | Microphone, metronome, playback and controls |
+
+There is no build step. Serve the folder and open it, and run the tests with Node:
+
+```sh
+python3 -m http.server 8000
+node test/run.mjs
+```
+
+## Licence
+
+MIT. Includes [VexFlow](https://github.com/0xfe/vexflow) (MIT) and [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (OFL 1.1); see `vendor/`.

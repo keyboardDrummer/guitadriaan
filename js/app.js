@@ -1,0 +1,415 @@
+import { GuitarDetector } from './detector.js';
+import { quantize, toBars } from './rhythm.js';
+import { chordName, octave, pitchClass } from './guitar.js';
+import { Score } from './score.js';
+import { Fretboard } from './fretboard.js';
+import { demoNotes, render } from './synth.js';
+
+const $ = (id) => document.getElementById(id);
+const score = new Score($('score'));
+const neck = new Fretboard($('neck'));
+
+const SAVED = ['mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'click'];
+let settings = { mode: 'auto', bpm: 90, beats: 4, grid: 'sixteenth', names: 'sharps', sensitivity: 50, click: true };
+try {
+  settings = { ...settings, ...JSON.parse(localStorage.getItem('guitadriaan') ?? '{}') };
+} catch {
+  // Storage can be blocked or damaged; the defaults work fine.
+}
+
+let notes = []; // { id, time, end, midis }, times in seconds on the audio clock
+let scale = 1; // the "half" and "double" tempo corrections
+let anchor = 0; // when the metronome's first beat fell
+let ctx = null;
+let session = null; // what is running: { kind: 'mic' | 'demo' | 'play', stop() }
+let starting = false;
+let written = { bpm: null, notes: [] };
+
+const flats = () => settings.names === 'flats';
+
+function say(text, isError = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', isError);
+}
+
+// ---- Score ----
+
+let queued = false;
+function redraw() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    written = quantize(notes, { ...settings, anchor, scale });
+    score.draw(toBars(written.notes, settings), written.notes, { beats: settings.beats, flats: flats(), follow: !!session && session.kind !== 'play' });
+    $('score').setAttribute('aria-label', describe());
+    $('tempo').textContent = settings.mode === 'auto' ? (written.bpm ? `♩ = ${Math.round(written.bpm)}` : '♩ = –') : `♩ = ${settings.bpm}`;
+    $('empty').hidden = notes.length > 0;
+    updateButtons();
+  });
+}
+
+function describe() {
+  if (!written.notes.length) return 'Empty score';
+  return `Score: ${written.notes.map((n) => `${label(n.midis)} ${+(n.dur / 12).toFixed(2)} beats`).join(', ')}`;
+}
+
+const label = (midis) => midis.map((m) => pitchClass(m, flats()) + octave(m)).join(' ');
+
+function updateButtons() {
+  const kind = session?.kind;
+  $('listen').textContent = kind === 'mic' ? 'Stop' : 'Start listening';
+  $('listen').classList.toggle('live', kind === 'mic');
+  $('demo').textContent = kind === 'demo' ? 'Stop demo' : 'Hear a demo';
+  $('play').textContent = kind === 'play' ? 'Stop playback' : 'Play it back';
+  $('listen').disabled = starting || (!!kind && kind !== 'mic');
+  $('demo').disabled = starting || (!!kind && kind !== 'demo');
+  $('play').disabled = starting || (kind ? kind !== 'play' : !notes.length);
+  $('clear').disabled = !notes.length;
+  $('undo').disabled = !notes.length;
+}
+
+// ---- What is sounding now ----
+
+function showNow(midis) {
+  const chord = midis?.length > 1 ? chordName(midis, flats()) : null;
+  const big = !midis?.length ? '–' : midis.length === 1 ? pitchClass(midis[0], flats()) : (chord ?? midis.map((m) => pitchClass(m, flats())).join(' '));
+  $('note').textContent = big;
+  $('note').classList.toggle('long', big.length > 4);
+  $('note').classList.toggle('idle', !midis?.length);
+  $('octave').textContent = midis?.length === 1 ? octave(midis[0]) : '';
+  $('detail').textContent = midis?.length > 1 ? label(midis) : '';
+  neck.show(midis, flats());
+}
+
+function showFrame({ level, midi, cents }) {
+  $('level').style.transform = `scaleX(${Math.min(1, Math.max(0, 1 + Math.log10(level + 1e-6) / 3))})`;
+  const show = midi !== null && !(notes.at(-1)?.midis.length > 1 && notes.at(-1).end === null);
+  $('tuner').classList.toggle('active', show);
+  if (!show) return;
+  $('needle').style.left = `${50 + Math.max(-50, Math.min(50, cents))}%`;
+  $('cents').textContent = Math.abs(cents) <= 5 ? 'In tune' : `${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}`;
+}
+
+function makeDetector(sampleRate, startTime, delay) {
+  return new GuitarDetector(
+    sampleRate,
+    (e) => {
+      if (e.type === 'frame') return showFrame(e);
+      const time = startTime + e.time - delay;
+      if (e.type === 'note') {
+        notes.push({ id: e.id, time, end: null, midis: e.midis });
+        showNow(e.midis);
+      } else {
+        const note = notes.findLast((n) => n.id === e.id && n.end === null);
+        if (note) note.end = time;
+      }
+      redraw();
+    },
+    { sensitivity: settings.sensitivity / 100 },
+  );
+}
+
+// ---- Audio ----
+
+async function audio() {
+  ctx ??= new AudioContext({ latencyHint: 'interactive' });
+  await ctx.resume();
+  return ctx;
+}
+
+function begin(kind, message) {
+  // A new take replaces the previous one: its times belong to another clock position.
+  notes = [];
+  scale = 1;
+  showNow(null);
+  say(message);
+  redraw();
+  session = { kind, stop() {} };
+}
+
+function finish(message = '') {
+  const ended = session;
+  session = null;
+  ended?.stop();
+  for (const n of notes) n.end ??= n.time + 0.5;
+  $('level').style.transform = 'scaleX(0)';
+  $('tuner').classList.remove('active');
+  showNow(null);
+  score.highlight(null);
+  say(message);
+  redraw();
+}
+
+function micProblem(error) {
+  if (!window.isSecureContext) return 'The microphone only works on a secure (https) page.';
+  if (error?.name === 'NotAllowedError') return 'Microphone access is blocked. Allow it in your browser’s address bar, then try again.';
+  if (error?.name === 'NotFoundError' || error?.name === 'OverconstrainedError') return 'No microphone was found. Connect one, then try again.';
+  if (error?.name === 'NotReadableError') return 'Another program is using the microphone. Close it, then try again.';
+  return `The microphone could not be started (${error?.message ?? 'not supported by this browser'}).`;
+}
+
+async function listen() {
+  starting = true;
+  updateButtons();
+  let stream;
+  try {
+    const wanted = $('device').value;
+    // Browsers tune microphones for speech; those filters would erase a ringing guitar.
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(wanted && { deviceId: { exact: wanted } }) },
+    });
+    await audio();
+    await loadWorklet();
+  } catch (error) {
+    stream?.getTracks().forEach((t) => t.stop());
+    starting = false;
+    updateButtons();
+    say(micProblem(error), true);
+    return;
+  }
+  starting = false;
+  listDevices(stream);
+
+  const click = settings.mode === 'click';
+  begin('mic', click ? 'Counting in one bar…' : 'Listening. Play something.');
+  const track = stream.getAudioTracks()[0];
+  const delay = click ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) + (track.getSettings().latency || 0) : 0;
+  const source = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, 'capture', { numberOfOutputs: 0 });
+  let detector = null;
+  node.port.onmessage = ({ data }) => {
+    if (session !== own) return;
+    detector ??= makeDetector(ctx.sampleRate, data.start, delay);
+    detector.sensitivity = settings.sensitivity / 100;
+    detector.push(data.block);
+  };
+  source.connect(node);
+  const stopClick = click ? startClick() : null;
+  track.onended = () => session === own && finish('The microphone was disconnected.');
+  const own = session;
+  own.stop = () => {
+    detector?.flush();
+    node.port.onmessage = null;
+    source.disconnect();
+    stream.getTracks().forEach((t) => t.stop());
+    stopClick?.();
+  };
+  updateButtons();
+}
+
+let workletReady = null;
+function loadWorklet() {
+  workletReady ??= ctx.audioWorklet.addModule(new URL('./capture-worklet.js', import.meta.url)).catch((e) => {
+    workletReady = null;
+    throw e;
+  });
+  return workletReady;
+}
+
+async function listDevices(stream) {
+  const current = stream.getAudioTracks()[0].getSettings().deviceId;
+  const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.deviceId);
+  $('device').replaceChildren(...inputs.map((d, i) => new Option(d.label || `Microphone ${i + 1}`, d.deviceId, false, d.deviceId === current)));
+  $('device-field').hidden = inputs.length < 2;
+}
+
+function startClick() {
+  const { bpm, beats } = settings;
+  const beat = 60 / bpm;
+  const first = ctx.currentTime + 0.15;
+  anchor = first + beats * beat;
+  let next = 0;
+  const queue = [];
+  const schedule = () => {
+    while (first + next * beat < ctx.currentTime + 0.3) {
+      const time = Math.max(ctx.currentTime, first + next * beat);
+      queue.push({ time, beat: next % beats, bar: Math.floor(next / beats) });
+      if (settings.click) {
+        // Higher than any guitar note, so it cannot be mistaken for one.
+        const osc = new OscillatorNode(ctx, { frequency: next % beats ? 2600 : 3500 });
+        const gain = new GainNode(ctx, { gain: 0.25 });
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.03);
+        gain.gain.setValueAtTime(0.25, time);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(time);
+        osc.stop(time + 0.04);
+      }
+      next++;
+    }
+  };
+  schedule();
+  const timer = setInterval(schedule, 50);
+  let frame;
+  const paint = () => {
+    while (queue.length && queue[0].time <= ctx.currentTime) {
+      const now = queue.shift();
+      [...$('beats-row').children].forEach((el, i) => el.classList.toggle('on', i === now.beat));
+      if (now.bar === 1 && now.beat === 0) say('Listening. Play along with the beat.');
+    }
+    frame = requestAnimationFrame(paint);
+  };
+  paint();
+  return () => {
+    clearInterval(timer);
+    cancelAnimationFrame(frame);
+    for (const el of $('beats-row').children) el.classList.remove('on');
+  };
+}
+
+function playSamples(samples, onEnd) {
+  const buffer = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+  buffer.copyToChannel(samples, 0);
+  const node = new AudioBufferSourceNode(ctx, { buffer });
+  const start = ctx.currentTime + 0.05;
+  node.connect(ctx.destination);
+  node.onended = onEnd;
+  node.start(start);
+  return {
+    start,
+    stop() {
+      node.onended = null;
+      node.stop();
+    },
+  };
+}
+
+// The demo sends a synthesised guitar through the same detector as the microphone.
+async function demo() {
+  await audio();
+  update({ mode: 'auto', beats: 4, grid: 'sixteenth' });
+  begin('demo', 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
+  const samples = render(demoNotes(), ctx.sampleRate);
+  const detector = makeDetector(ctx.sampleRate, 0, 0);
+  const player = playSamples(samples, () => session === own && finish('That was the demo. Now try your own guitar.'));
+  const own = session;
+  let sent = 0;
+  let frame;
+  const feed = () => {
+    const until = Math.min(samples.length, Math.floor((ctx.currentTime - player.start) * ctx.sampleRate));
+    if (until > sent) detector.push(samples.subarray(sent, until));
+    sent = Math.max(sent, until);
+    frame = requestAnimationFrame(feed);
+  };
+  feed();
+  own.stop = () => {
+    cancelAnimationFrame(frame);
+    detector.flush();
+    player.stop();
+  };
+  updateButtons();
+}
+
+async function playBack() {
+  await audio();
+  const perTick = 60 / (written.bpm ?? 100) / 12;
+  const tune = written.notes.map((n) => ({ time: n.tick * perTick, duration: n.dur * perTick, midis: n.midis }));
+  say('Playing the score as written.');
+  session = { kind: 'play', stop() {} };
+  const own = session;
+  const player = playSamples(render(tune, ctx.sampleRate), () => session === own && finish());
+  let at = -1;
+  let frame;
+  const follow = () => {
+    const time = ctx.currentTime - player.start;
+    const index = tune.findLastIndex((n) => n.time <= time);
+    if (index !== at && index >= 0) {
+      at = index;
+      score.highlight(index);
+      showNow(tune[index].midis);
+    }
+    frame = requestAnimationFrame(follow);
+  };
+  follow();
+  own.stop = () => {
+    cancelAnimationFrame(frame);
+    player.stop();
+  };
+  updateButtons();
+}
+
+// ---- Controls ----
+
+function update(change) {
+  settings = { ...settings, ...change };
+  try {
+    localStorage.setItem('guitadriaan', JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, settings[k]]))));
+  } catch {
+    // Not remembering settings is harmless.
+  }
+  showSettings();
+  redraw();
+}
+
+function showSettings() {
+  for (const key of ['mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity']) {
+    if (document.activeElement !== $(key) || $(key).type !== 'number') $(key).value = settings[key];
+  }
+  $('click').checked = settings.click;
+  document.body.dataset.mode = settings.mode;
+  $('beats-row').replaceChildren(...Array.from({ length: settings.beats }, () => document.createElement('i')));
+}
+
+const toggle = (kind, start) => () => {
+  if (session?.kind === kind) finish(kind === 'mic' && !notes.length ? 'Nothing was picked up. Try raising the sensitivity.' : '');
+  else if (!session && !starting) Promise.resolve(start()).catch((e) => finish(`Audio could not be started (${e.message}).`));
+};
+$('listen').onclick = toggle('mic', listen);
+$('demo').onclick = toggle('demo', demo);
+$('play').onclick = toggle('play', playBack);
+$('clear').onclick = () => {
+  if (session?.kind === 'play') finish();
+  notes = [];
+  scale = 1;
+  showNow(null);
+  redraw();
+};
+$('undo').onclick = () => {
+  if (session?.kind === 'play') finish();
+  notes.pop();
+  redraw();
+};
+$('half').onclick = () => {
+  scale /= 2;
+  redraw();
+};
+$('double').onclick = () => {
+  scale *= 2;
+  redraw();
+};
+
+const setBpm = (bpm) => update({ bpm: Math.max(40, Math.min(220, Math.round(bpm) || 90)) });
+$('bpm').onchange = (e) => {
+  setBpm(+e.target.value);
+  e.target.value = settings.bpm;
+};
+let taps = [];
+$('tap').onclick = () => {
+  const now = performance.now();
+  if (now - (taps.at(-1) ?? 0) > 2000) taps = [];
+  taps = [...taps, now].slice(-6);
+  if (taps.length > 1) setBpm((60000 * (taps.length - 1)) / (now - taps[0]));
+};
+// The click and the grid must agree, so changing the pulse ends a take in progress.
+const endTake = () => session?.kind === 'mic' && finish('Stopped, because the beat was changed.');
+for (const id of ['mode', 'beats', 'bpm', 'tap']) $(id).addEventListener(id === 'tap' ? 'click' : 'change', endTake);
+$('mode').addEventListener('change', (e) => {
+  // An existing take has no metronome to line up with, so take its first note as beat one.
+  if (e.target.value === 'click' && notes.length) {
+    anchor = notes[0].time;
+    if (written.bpm) setBpm(written.bpm);
+  }
+  scale = 1;
+  update({ mode: e.target.value });
+});
+$('beats').addEventListener('change', (e) => update({ beats: +e.target.value }));
+$('grid').onchange = (e) => update({ grid: e.target.value });
+$('names').onchange = (e) => update({ names: e.target.value });
+$('sensitivity').oninput = (e) => update({ sensitivity: +e.target.value });
+$('click').onchange = (e) => update({ click: e.target.checked });
+$('device').onchange = () => session?.kind === 'mic' && finish('Microphone changed. Start listening again.');
+
+showSettings();
+showNow(null);
+redraw();
+new ResizeObserver(redraw).observe($('score'));
