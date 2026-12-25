@@ -7,7 +7,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 - Single notes, ringing arpeggios, chords, hammer-ons and slides
 - Play along with Tárrega's Study in E minor: the score waits for you, slides along, and marks wrong notes
 - Follows your own tempo, or records against a metronome
-- Big note display, tuner and a fretboard showing where the note is
+- Big note display and tuner
 - Plays the written score back to you
 - All sound is analysed in the browser; nothing is uploaded
 
@@ -34,7 +34,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 | `js/song.js`, `js/songscore.js` | The study, following the player through it, and its sliding score |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |
 | `js/guitar.js` | Chord names and fingerings |
-| `js/score.js`, `js/fretboard.js` | Drawing |
+| `js/score.js` | Drawing the score |
 | `js/app.js` | Microphone, metronome, playback and controls |
 
 There is no build step. Serve the folder and open it, and run the tests with Node:
