@@ -4,6 +4,7 @@ import { GuitarDetector } from '../js/detector.js';
 import { quantize, toBars, estimateTempo } from '../js/rhythm.js';
 import { fingering, chordName } from '../js/guitar.js';
 import { demoNotes, render } from '../js/synth.js';
+import { ETUDE, Follower, performance, songBars } from '../js/song.js';
 
 let seed = 1;
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -131,6 +132,46 @@ test('chord names', () => {
 });
 
 test('tempo needs two notes', () => assert.equal(estimateTempo([1]), null));
+
+test('every bar of the study is full and playable', () => {
+  const bars = songBars(ETUDE);
+  assert.equal(bars.length, 16);
+  bars.forEach((bar, i) => assert.equal(bar.reduce((sum, s) => sum + s.dur, 0), i % 8 === 7 ? 24 : 36));
+  // In E minor the only altered note is the leading tone, D sharp.
+  const scale = [4, 6, 7, 9, 11, 0, 2, 3];
+  for (const step of bars.flat()) for (const n of step.notes) assert.ok(scale.includes(n.midi % 12), `odd note ${n.midi}`);
+});
+
+test('following the study: right, wrong, skipped and lost', () => {
+  const f = new Follower(ETUDE);
+  const play = (i) => f.hear({ midis: f.steps[i].midis });
+  assert.equal(play(0), 'right');
+  assert.equal(f.hear({ midis: [61] }), 'wrong');
+  assert.deepEqual([f.at, f.state[1].wrong.length], [1, 1]);
+  assert.equal(play(1), 'right');
+  assert.equal(play(3), 'right'); // left one out
+  assert.deepEqual([f.state[2].played, f.at], [false, 4]);
+  for (const i of [10, 11, 12]) play(i); // jumped ahead
+  assert.deepEqual([f.at, f.state[4].wrong.length], [13, 0]);
+  while (!f.done) play(f.at);
+  assert.equal(f.wrongCount, 1);
+  assert.equal(f.hear({ midis: [64] }), null);
+});
+
+test('repeats play each section twice', () => {
+  const f = new Follower(ETUDE, { repeats: true });
+  assert.equal(f.steps.length, 2 * new Follower(ETUDE).steps.length);
+  assert.equal(f.steps.find((s) => s.visit === 8).bar, 0);
+});
+
+test('the study is followed by ear, wrong notes included', () => {
+  const slips = { 13: 65, 60: 70 };
+  const f = new Follower(ETUDE);
+  for (const n of listen(render(performance(ETUDE, { slips }), 48000, random), 48000)) f.hear(n);
+  assert.ok(f.done, `stopped at ${f.at}`);
+  assert.ok(f.rightCount >= f.steps.length - 2, `${f.rightCount} right`);
+  assert.deepEqual(f.state.flatMap((s, i) => (s.wrong.length ? [[i, s.wrong.map((w) => w.midis)]] : [])), [[13, [[65]]], [60, [[70]]]]);
+});
 
 let failed = 0;
 for (const [name, fn] of tests) {

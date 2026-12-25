@@ -3,7 +3,7 @@ import { fingering } from './guitar.js';
 
 const LENGTHS = { 3: '16', 6: '8', 9: '8d', 12: 'q', 18: 'qd', 24: 'h', 36: 'hd', 48: 'w' };
 const TRIPLET_LENGTHS = { 4: '8', 8: 'q' };
-const SHARP_KEYS = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b'];
+export const SHARP_KEYS = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b'];
 const FLAT_KEYS = ['c', 'db', 'd', 'eb', 'e', 'f', 'gb', 'g', 'ab', 'a', 'bb', 'b'];
 
 // Guitar music is written an octave higher than it sounds.
