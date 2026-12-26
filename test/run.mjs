@@ -148,9 +148,10 @@ test('every bar of the study is full and playable', () => {
 
 test('following the study: right, wrong, skipped and lost', () => {
   const f = new Follower(ETUDE);
-  const play = (i) => f.hear({ midis: f.steps[i].midis });
+  let time = 0;
+  const play = (i) => f.hear({ midis: f.steps[i].midis, time: time++ });
   assert.equal(play(0), 'right');
-  assert.equal(f.hear({ midis: [61] }), 'wrong');
+  assert.equal(f.hear({ midis: [61], time: time++ }), 'wrong');
   assert.deepEqual([f.at, f.state[1].wrong.length], [1, 1]);
   assert.equal(play(1), 'right');
   assert.equal(play(3), 'right'); // left one out
@@ -466,6 +467,44 @@ test('the player can go back a bar, repeat it, and take back plucks', () => {
   f.load(saved);
   assert.equal(f.visit, 2);
   assert.deepEqual(f.state[f.at], { played: false, wrong: [] });
+});
+
+test('a chord ringing on does not start the next bar, which has the same notes', () => {
+  const perTick = 0.06;
+  const f = new Follower(ETUDE);
+  const next = f.steps.findIndex((s) => s.bar === 8);
+  const strum = (perTick) => {
+    f.restart(next - 1);
+    f.lastTime = 0;
+    // The three strings one by one, then ringing on, being touched, and heard as overtones.
+    for (const [time, midi] of [[0.72, 55], [0.82, 59], [0.92, 64], [1.1, 59], [1.3, 64], [1.45, 76], [1.6, 64]]) {
+      if (perTick || time < 1) f.hear({ midis: [midi], time, perTick });
+      assert.equal(f.at, next, `after ${midi} at ${time}`);
+    }
+  };
+  strum(perTick);
+  assert.equal(f.wrongCount, 0);
+  assert.equal(f.hear({ midis: [40, 64], time: 0.72 + 24 * perTick, perTick }), 'right');
+  assert.equal(f.at, next + 1);
+  // A player who comes in a little early is still followed.
+  strum(perTick);
+  assert.equal(f.hear({ midis: [40, 64], time: 0.72 + 19 * perTick, perTick }), 'right');
+  strum(null);
+});
+
+test('repeating the bar with the long chord waits for the chord to end', () => {
+  const f = new Follower(ETUDE);
+  const perTick = 0.06;
+  f.goTo(7);
+  f.loop = 7;
+  const start = f.at;
+  f.hear({ midis: [40, 64], time: 10, perTick });
+  f.hear({ midis: [55, 59, 64], time: 10 + 12 * perTick, perTick });
+  assert.equal(f.at, start);
+  for (const ticks of [14, 17, 20]) f.hear({ midis: [64], time: 10 + ticks * perTick, perTick });
+  assert.equal(f.at, start);
+  f.hear({ midis: [40, 64], time: 10 + 36 * perTick, perTick });
+  assert.equal(f.at, start + 1);
 });
 
 let failed = 0;

@@ -79,6 +79,7 @@ export const stepMidis = (step) => [...step.notes, ...(step.bass ? [step.bass] :
 export class Follower {
   constructor(song, { repeats = false } = {}) {
     this.bars = songBars(song);
+    this.barTicks = song.beats * 12;
     const order = song.sections.flatMap(([from, to]) => {
       const once = Array.from({ length: to - from }, (_, i) => from + i);
       return repeats && !song.once ? [...once, ...once] : once;
@@ -154,6 +155,27 @@ export class Follower {
     return (time - this.lastTime) / perTick < least;
   }
 
+  // Is this only the last step sounding on, or the rest of its chord, before the next step is due?
+  // However often that is heard, it says nothing about the next step, also when that has the same notes.
+  soundingOn(added, bass, time, perTick, gainedAt) {
+    const last = this.steps[this.last];
+    if (!last) return false;
+    // When a bar is repeated, its start comes after its end.
+    const ahead = this.steps[this.at].tick - last.tick;
+    const due = ahead > 0 ? ahead : ahead + this.barTicks;
+    // Before the tempo is known, a trace of a new note is enough.
+    if (!perTick && this.steps[this.at].midis.some((m) => !last.midis.includes(m) && gainedAt(m))) return false;
+    // Without a known tempo, allow for the time it takes to strum a chord.
+    const passed = perTick ? (time - this.lastTime) / perTick : last.midis.length > 1 && time - this.lastTime < 0.3 ? 0 : due;
+    // After a long note, half of the time is not close enough.
+    if (passed >= Math.max(0.55 * due, due - 6)) return false;
+    // In a long note the strings also sound on as their octaves and overtones.
+    const long = due >= 12;
+    const old = long ? [...last.midis, bass] : last.midis;
+    const same = long ? [-12, 0, 12, 19, 24, 28, 31] : [0];
+    return added.every((m) => old.some((o) => same.includes(m - o)));
+  }
+
   // The step that is due at this moment if the player kept going, or -1 when it falls in between.
   projected(time, perTick) {
     if (!perTick || !this.at) return -1;
@@ -189,6 +211,7 @@ export class Follower {
     // What should still be sounding: the last note on each string.
     const past = this.steps.slice(Math.max(0, this.at - 9), this.at);
     const bass = past.findLast((s) => s.step.bass)?.step.bass.midi;
+    if (this.soundingOn(added, bass, time, perTick, gainedAt)) return null;
     const ringing = new Set([bass, ...past.slice(-3).flatMap((s) => s.midis)]);
     // One early note may be the last one sounding on: its overtones, or a finger touching a string.
     // After a second, the player must have changed tempo.
