@@ -6,10 +6,11 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 
 - Single notes, ringing arpeggios, chords, hammer-ons and slides
 - Play along with Tárrega's Study in E minor: the score waits for you, slides along with your tempo, marks wrong notes, and draws your tempo as a road that rises and falls
+- Play level 1 together with someone else over the internet: notes light up when you both get them right (prototype)
 - Follows your own tempo, or records against a metronome
 - Big note display and tuner
 - Plays the written score back to you
-- All sound is analysed in the browser; nothing is uploaded
+- All sound is analysed in the browser and never sent anywhere
 
 ## Tips
 
@@ -20,6 +21,13 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 - When playing along, "Tick on every beat" adds a metronome that follows your own tempo. It starts after a few notes and waits when you stop.
 - If you miss a note, just play on: the score joins you again where you are.
 - Use headphones when the tick or the metronome click is on.
+
+## Playing with someone
+
+"Play with someone" gives you a link to send. After both have agreed, the browsers connect directly with
+[PeerJS](https://peerjs.com). Its public server introduces them and relays the data, encrypted, when a direct connection is
+not possible. That server and the other player's browser can see your IP address. Only your results and
+your place in the score are sent, not sound. You don't hear each other yet.
 
 ## Limits
 
@@ -37,6 +45,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 | `js/tempo.js` | Follows the player's tempo through a known piece |
 | `js/song.js`, `js/songscore.js` | The study, following the player through it, and its sliding score |
 | `js/calibrate.js`, `js/setup.js` | Learns the room and the guitar's level, sound and tuning, and the setup screens |
+| `js/duet.js`, `js/net.js` | The two-player game, and the connection between the players |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |
 | `js/guitar.js` | Chord names and fingerings |
 | `js/score.js` | Drawing the score |
@@ -58,4 +67,4 @@ Merging to `main` updates the real site. See `.github/workflows/site.yml`.
 
 ## Licence
 
-MIT. Includes [VexFlow](https://github.com/0xfe/vexflow) (MIT) and [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (OFL 1.1); see `vendor/`.
+MIT. Includes [VexFlow](https://github.com/0xfe/vexflow) (MIT), [PeerJS](https://github.com/peers/peerjs) (MIT) and [Familjen Grotesk](https://github.com/Familjen-Sthlm/Familjen-Grotesk) (OFL 1.1); see `vendor/`.

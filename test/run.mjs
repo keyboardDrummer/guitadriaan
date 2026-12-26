@@ -6,7 +6,8 @@ import { fingering, chordName } from '../js/guitar.js';
 import { demoNotes, render } from '../js/synth.js';
 import { TempoTracker } from '../js/tempo.js';
 import { Calibration, STRINGS } from '../js/calibrate.js';
-import { ETUDE, Follower, performance, songBars } from '../js/song.js';
+import { Duet, results } from '../js/duet.js';
+import { ETUDE, SCALE, Follower, performance, songBars } from '../js/song.js';
 
 let seed = 1;
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -329,6 +330,48 @@ test('setting up notices playing during the quiet step, and other strings', () =
   calibration.go(1);
   assert.equal(calibration.tune(40.03), 3);
   assert.ok(calibration.ready);
+});
+
+test('the scale is one octave of G major, and is followed by ear', () => {
+  const f = new Follower(SCALE, { repeats: true });
+  assert.deepEqual(f.steps.map((s) => s.midis[0]), [43, 45, 47, 48, 50, 52, 54, 55]);
+  for (const n of listen(render(performance(SCALE), 48000, random), 48000)) f.hear(n);
+  assert.ok(f.done);
+  assert.equal(f.rightCount, 8);
+  assert.equal(f.wrongCount, 0);
+});
+
+test('two players score the notes they both play on their own beat', () => {
+  const a = new Duet(4);
+  const b = new Duet(4);
+  const f = new Follower(SCALE);
+  for (const i of [0, 1, 3]) f.accept(i, i);
+  assert.deepEqual(results(f, [0, 0.2, undefined, -0.05]).slice(0, 5), ['beat', 'off', 'missed', 'beat', null]);
+  a.mine = ['beat', 'beat', 'off', 'beat'];
+  b.mine = ['beat', 'beat', 'beat', null];
+  assert.equal(a.receive(b.message(36)), 'state');
+  assert.equal(a.tick, 36);
+  assert.deepEqual(a.together, [true, true, false, false]);
+  assert.deepEqual(a.streaks, { now: 0, best: 2 });
+  assert.ok(!a.over);
+  b.mine[3] = 'beat';
+  a.receive(b.message(null));
+  assert.deepEqual(a.streaks, { now: 1, best: 2 });
+  assert.ok(a.over);
+  // Starting over is for both, and what was still on its way no longer counts.
+  const late = b.message(40);
+  assert.equal(b.receive(a.restart()), 'restart');
+  assert.deepEqual(b.mine, [null, null, null, null]);
+  assert.equal(a.receive(late), null);
+});
+
+test('nonsense from the other player is ignored', () => {
+  const duet = new Duet(2);
+  for (const message of [null, 5, 'x', {}, { type: 'restart', round: 1e99 }, { type: 'state', round: 0, results: ['<b>', null] }, { type: 'state', round: 0, results: Array(9).fill(null) }, { type: 'state', round: 0 }]) {
+    assert.equal(duet.receive(message), null);
+  }
+  duet.receive({ type: 'state', round: 0, results: [null, 'beat'], position: 'far' });
+  assert.equal(duet.tick, null);
 });
 
 let failed = 0;

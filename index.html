@@ -59,6 +59,7 @@
     <label>Music
       <select id="music">
         <option value="free">Free playing</option>
+        <option value="scale">Level 1: G major scale</option>
         <option value="etude">Tárrega: Study in E minor</option>
       </select>
     </label>
@@ -86,11 +87,24 @@
       <select id="names"><option value="sharps">Sharps ♯</option><option value="flats">Flats ♭</option></select>
     </label>
     <label>Sensitivity <input id="sensitivity" type="range" min="0" max="100"></label>
+    <button id="invite">Play with someone</button>
     <button id="recalibrate">Set up microphone again</button>
     <label id="device-field" hidden>Microphone <select id="device"></select></label>
     <label class="check click-only"><input id="click" type="checkbox"> Click sound (use headphones)</label>
     <label class="check song-only auto-only"><input id="tick" type="checkbox"> Tick on every beat (use headphones)</label>
-    <label class="check song-only"><input id="repeats" type="checkbox"> Play the repeats</label>
+    <label class="check etude-only"><input id="repeats" type="checkbox"> Play the repeats</label>
+  </section>
+
+  <section id="game" aria-label="Play with someone" hidden>
+    <p id="game-text" role="status"></p>
+    <p id="game-ask">To connect you, your browser contacts PeerJS, a free public service. PeerJS and the other player’s browser can then see your IP address. Only the notes you get right or miss and your place in the score are sent, never sound.</p>
+    <p id="game-link"><input id="game-url" readonly aria-label="Link for the other player"><button id="game-copy">Copy link</button></p>
+    <div id="duet">
+      <div class="names"><span>You</span><span>Other player</span></div>
+      <ol id="pairs"></ol>
+      <strong id="streak" role="status"></strong>
+    </div>
+    <p><button id="game-yes"></button> <button id="game-no"></button></p>
   </section>
 
   <section class="paper" aria-label="Score">
@@ -111,7 +125,7 @@
 </main>
 
 <footer>
-  <p>Sound is analysed in your browser and never leaves your device. Works best in standard tuning, close to the microphone, one clear note or chord at a time.</p>
+  <p>Sound is analysed in your browser and never leaves your device. If you play with someone, only your results and your place in the score are sent to them. Works best in standard tuning, close to the microphone, one clear note or chord at a time.</p>
   <p><a href="https://github.com/keyboardDrummer/guitadriaan">Source on GitHub</a></p>
 </footer>
 </body>

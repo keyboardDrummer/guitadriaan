@@ -33,11 +33,28 @@ export const ETUDE = {
   ],
 };
 
+// One octave of G major from the lowest G, for two players.
+export const SCALE = {
+  title: 'Level 1: G major scale',
+  key: 'G',
+  beats: 4,
+  bpm: 80,
+  sections: [[0, 2]],
+  once: true,
+  bars: [
+    { melody: [[6, 3], [5, 0], [5, 2], [5, 3]] },
+    { melody: [[4, 0], [4, 2], [4, 4], [3, 0]] },
+  ],
+};
+
+export const SONGS = { etude: ETUDE, scale: SCALE };
+
 const place = (string, fret) => ({ string, fret, midi: OPEN_STRINGS[string - 1] + fret });
 
 // The bars of a song as steps: things played at one moment. Ticks are 12 to a quarter note.
 export function songBars(song) {
   return song.bars.map((bar) => {
+    if (bar.melody) return bar.melody.map(([string, fret], beat) => ({ tick: beat * 12, dur: 12, notes: [place(string, fret)] }));
     const bass = place(...bar.bass);
     if (bar.ending !== undefined) {
       return [
@@ -64,7 +81,7 @@ export class Follower {
     this.bars = songBars(song);
     const order = song.sections.flatMap(([from, to]) => {
       const once = Array.from({ length: to - from }, (_, i) => from + i);
-      return repeats ? [...once, ...once] : once;
+      return repeats && !song.once ? [...once, ...once] : once;
     });
     this.steps = order.flatMap((bar, visit) => this.bars[bar].map((step, index) => ({ bar, index, visit, step, tick: visit * song.beats * 12 + step.tick, midis: stepMidis(step) })));
     this.restart();

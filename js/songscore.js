@@ -49,7 +49,8 @@ export class SongScore {
     });
     const end = document.createElement('div');
     end.className = 'after';
-    this.root.replaceChildren(head, ...this.bars, end);
+    // Room to keep the player's place in view; a short piece has no need of it.
+    this.root.replaceChildren(head, ...this.bars, ...(song.once ? [] : [end]));
     this.drawn = [];
     this.places = []; // per bar, the [tick, x] of each note
     this.line = document.createElement('i');
@@ -59,7 +60,10 @@ export class SongScore {
     this.road = document.createElementNS(SVG, 'svg');
     this.road.setAttribute('class', 'road');
     this.road.setAttribute('aria-hidden', 'true');
-    this.root.append(this.road, this.line);
+    this.other = document.createElement('i'); // the other player, when there are two
+    this.other.className = 'line other';
+    this.other.hidden = true;
+    this.root.append(this.road, this.other, this.line);
     this.update(false);
   }
 
@@ -90,8 +94,8 @@ export class SongScore {
     return shown;
   }
 
-  // Moves the line to a position in ticks, and the score along with it.
-  moveLine(tick) {
+  // Where a position in ticks is on the score, in pixels.
+  placeOf(tick) {
     const length = this.song.beats * 12;
     const visit = Math.min(Math.floor(tick / length), this.follower.steps.at(-1).visit);
     const { bar } = this.follower.steps.find((s) => s.visit === visit);
@@ -99,7 +103,18 @@ export class SongScore {
     const places = [...this.places[bar], [length, this.bars[bar].offsetWidth]];
     const after = Math.max(1, places.findIndex(([t]) => t > inBar));
     const [[t0, x0], [t1, x1]] = [places[after - 1], places[after]];
-    const x = this.bars[bar].offsetLeft + x0 + ((x1 - x0) * Math.min(t1 - t0, inBar - t0)) / (t1 - t0);
+    return this.bars[bar].offsetLeft + x0 + ((x1 - x0) * Math.min(t1 - t0, inBar - t0)) / (t1 - t0);
+  }
+
+  // Shows where the other player is, or nothing for null.
+  moveOther(tick) {
+    this.other.hidden = tick === null;
+    if (tick !== null) this.other.style.transform = `translateX(${this.placeOf(tick)}px)`;
+  }
+
+  // Moves the line to a position in ticks, and the score along with it.
+  moveLine(tick) {
+    const x = this.placeOf(tick);
     // Glide over small corrections; jump only when far off.
     const far = this.x === null || Math.abs(x - this.x) > 300;
     this.x = far ? x : this.x + (x - this.x) * 0.3;
@@ -198,16 +213,16 @@ export class SongScore {
     const first = bar === 0 ? 24 : 0;
     const width = first + (items.length > 3 ? 285 : 150) + wrongCount * 32;
     const ctx = canvas(el, width);
-    const { sections } = this.song;
+    const { sections, once } = this.song;
     const stave = new VF.Stave(0, TOP, width);
     const tab = new VF.TabStave(0, TAB_TOP, width);
     if (first) stave.addTimeSignature(`${this.song.beats}/4`);
     ctx.setFont('sans-serif', 9);
     ctx.fillText(String(bar + 1), 5, TOP + 30);
     for (const s of [stave, tab]) {
-      if (sections.some(([from]) => from === bar)) s.setBegBarType(VF.Barline.type.REPEAT_BEGIN);
+      if (!once && sections.some(([from]) => from === bar)) s.setBegBarType(VF.Barline.type.REPEAT_BEGIN);
       else s.setBegBarType(VF.Barline.type.NONE);
-      if (sections.some(([, to]) => to === bar + 1)) s.setEndBarType(VF.Barline.type.REPEAT_END);
+      if (!once && sections.some(([, to]) => to === bar + 1)) s.setEndBarType(VF.Barline.type.REPEAT_END);
       s.setStyle(LINES).setContext(ctx).draw();
     }
 
@@ -249,7 +264,7 @@ export class SongScore {
         if (mark) marks.push([bass, mark]);
       }
     }
-    if (items.length <= 3) {
+    if (items.length < 3) {
       upper.push(new VF.StaveNote({ keys: ['b/4'], duration: 'qr' }));
       lower.push(new VF.GhostNote({ duration: 'q' }));
       basses.push(new VF.GhostNote({ duration: 'q' }));
@@ -257,7 +272,7 @@ export class SongScore {
 
     const tuplets = [];
     const beams = [];
-    if (items.length > 3) {
+    if (items[0].step.dur === 4) {
       for (let i = 0; i < 9; i += 3) {
         const three = upper.slice(i, i + 3);
         tuplets.push(new VF.Tuplet(three, { num_notes: 3, notes_occupied: 2, bracketed: false }));
@@ -265,7 +280,7 @@ export class SongScore {
         beams.push(new VF.Beam(three));
       }
     }
-    const voices = [upper, basses, lower].map((notes) => new VF.Voice({ num_beats: 3, beat_value: 4 }).setMode(VF.Voice.Mode.SOFT).addTickables(notes));
+    const voices = [upper, basses, lower].map((notes) => new VF.Voice({ num_beats: this.song.beats, beat_value: 4 }).setMode(VF.Voice.Mode.SOFT).addTickables(notes));
     VF.Accidental.applyAccidentals([voices[0], voices[1]], this.song.key);
     const from = Math.max(stave.getNoteStartX(), tab.getNoteStartX(), 14);
     for (const s of [stave, tab]) s.setNoteStartX(from);

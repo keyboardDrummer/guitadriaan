@@ -4,9 +4,11 @@ import { chordName, octave, pitchClass } from './guitar.js';
 import { Setup } from './setup.js';
 import { Score } from './score.js';
 import { demoNotes, render } from './synth.js';
-import { ETUDE, Follower, performance as perform } from './song.js';
+import { Follower, SONGS, performance as perform } from './song.js';
 import { TempoTracker } from './tempo.js';
 import { SongScore } from './songscore.js';
+import { Duet, results } from './duet.js';
+import { connect } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 const score = new Score($('score'));
@@ -44,14 +46,16 @@ let written = { bpm: null, notes: [] };
 
 // Playing along with a piece, or free playing when null.
 let follower = null;
+let song = null;
+let offs = []; // per step, how many seconds the note was from the player's own steady beat
 const tempo = new TempoTracker();
 const songScore = new SongScore($('song'), (bar) => {
-  if (session?.kind === 'demo') return;
+  if (session?.kind === 'demo' || duet) return;
   follower.restart(follower.steps.findIndex((s) => s.bar === bar));
   tempo.reset();
   showProgress(false);
 });
-const beatsPerBar = () => (follower ? ETUDE.beats : settings.beats);
+const beatsPerBar = () => (song ? song.beats : settings.beats);
 const flats = () => settings.names === 'flats' && !follower;
 
 function say(text, isError = false) {
@@ -80,7 +84,7 @@ function showProgress(smooth = true) {
   songScore.update(smooth, tempo);
   const { rightCount, wrongCount, steps, done, at } = follower;
   const wrong = `${wrongCount} wrong ${wrongCount === 1 ? 'note' : 'notes'}`;
-  $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${wrong}`;
+  $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${song.bars.length}, ${wrong}`;
   $('song-tempo').textContent = `♩ = ${tempo.bpm ? Math.round(tempo.bpm) : '–'}`;
   updateButtons();
 }
@@ -94,7 +98,11 @@ function runLine(now, delay = 0) {
   const step = () => {
     if (session !== own || !follower) return songScore.hideLine();
     const next = follower.steps[follower.at];
-    if (next) songScore.moveLine(tempo.position(now(), next.tick));
+    if (next) {
+      const position = tempo.position(now(), next.tick);
+      songScore.moveLine(position);
+      tellPosition(position);
+    } else songScore.hideLine();
     // Each beat ticks when the player should reach it. After that it waits for them, like the line.
     if (settings.tick && settings.mode === 'auto' && next && tempo.points.length > 3) {
       const last = tempo.points.at(-1).tick;
@@ -103,7 +111,7 @@ function runLine(now, delay = 0) {
       const wait = tempo.timeOf(beat * 12) - now() - delay;
       const time = tempo.timeOf(beat * 12);
       if (beat * 12 <= follower.steps.at(-1).tick && time <= tempo.until(next.tick) && wait > -0.03 && wait < 0.1) {
-        soundClick(ctx.currentTime + Math.max(0, wait), beat % ETUDE.beats === 0);
+        soundClick(ctx.currentTime + Math.max(0, wait), beat % song.beats === 0);
         ticked = beat;
       }
     }
@@ -114,11 +122,14 @@ function runLine(now, delay = 0) {
 
 function openMusic() {
   tempo.reset();
-  follower = settings.music === 'etude' ? new Follower(ETUDE, settings) : null;
-  document.body.dataset.music = settings.music;
+  offs = [];
+  song = SONGS[settings.music] ?? null;
+  follower = song && new Follower(song, settings);
+  document.body.dataset.music = song ? 'song' : 'free';
+  document.body.dataset.song = settings.music;
   showSettings();
   if (follower) {
-    songScore.open(ETUDE, follower);
+    songScore.open(song, follower);
     showProgress(false);
   } else redraw();
 }
@@ -137,7 +148,7 @@ function updateButtons() {
   $('demo').textContent = kind === 'demo' ? 'Stop demo' : 'Hear a demo';
   $('play').textContent = kind === 'play' ? 'Stop playback' : 'Play it back';
   $('listen').disabled = starting || (!!kind && kind !== 'mic');
-  $('demo').disabled = starting || (!!kind && kind !== 'demo');
+  $('demo').disabled = starting || !!duet || (!!kind && kind !== 'demo');
   $('play').disabled = starting || (kind ? kind !== 'play' : !notes.length);
   $('restart').disabled = !follower || kind === 'demo';
   $('clear').disabled = !notes.length;
@@ -185,8 +196,16 @@ function makeDetector(sampleRate, startTime, delay, options) {
         showNow(e.midis);
         if (follower) {
           tempo.stir(time);
-          if (follower.hear({ ...e, time, perTick: tempo.steady }) === 'right') tempo.hear(follower.steps[follower.at - 1].tick, time, follower.at - 1);
+          if (follower.hear({ ...e, time, perTick: tempo.steady }) === 'right') {
+            const index = follower.at - 1;
+            const { tick } = follower.steps[index];
+            // The first few notes set the beat, so they cannot be off it.
+            const due = tempo.points.length > 3 ? tempo.timeOf(tick) : null;
+            offs[index] = due === null ? 0 : time - due;
+            tempo.hear(tick, time, index);
+          }
           showProgress();
+          tellResults();
         }
       } else {
         const note = notes.findLast((n) => n.id === e.id && n.end === null);
@@ -215,7 +234,8 @@ function begin(kind, message) {
   redraw();
   if (follower) {
     // Carry on where the player left off, unless that was the end.
-    if (follower.done || kind === 'demo') {
+    if (duet) duet.over && restartBoth();
+    else if (follower.done || kind === 'demo') {
       follower.restart();
       tempo.reset();
     }
@@ -407,8 +427,8 @@ function playSamples(samples, onEnd) {
 async function demo() {
   await audio();
   if (!follower) update({ mode: 'auto', beats: 4, grid: 'sixteenth' });
-  begin('demo', follower ? 'A synthesised guitar plays the study, with two wrong notes and some tempo changes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
-  const samples = render(follower ? perform(ETUDE, { slips: { 13: 65, 60: 70 }, pace: { 8: 1.2, 12: 0.95 } }) : demoNotes(), ctx.sampleRate);
+  begin('demo', settings.music === 'scale' ? 'A synthesised guitar plays the scale.' : follower ? 'A synthesised guitar plays the study, with two wrong notes and some tempo changes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
+  const samples = render(follower ? perform(song, settings.music === 'etude' ? { slips: { 13: 65, 60: 70 }, pace: { 8: 1.2, 12: 0.95 } } : {}) : demoNotes(), ctx.sampleRate);
   const detector = makeDetector(ctx.sampleRate, 0, 0, {});
   const player = playSamples(samples, () => session === own && finish('That was the demo. Now try your own guitar.'));
   const own = session;
@@ -458,6 +478,158 @@ async function playBack() {
   updateButtons();
 }
 
+// ---- Two players ----
+
+let partner = null; // the connection, from the moment a player agreed to it
+let duet = null; // the game, while both are there
+let told = 0;
+let joining = null; // the game in the link this page was opened with
+
+function tellResults() {
+  if (!duet) return;
+  duet.mine = results(follower, offs);
+  partner.send(duet.message(follower.steps[follower.at]?.tick ?? null));
+  drawDuet();
+}
+
+function tellPosition(position) {
+  if (!duet || performance.now() - told < 100) return;
+  told = performance.now();
+  partner.send(duet.message(position));
+}
+
+function startOver() {
+  follower.restart();
+  tempo.reset();
+  offs = [];
+  songScore.moveOther(null);
+  showProgress(false);
+  drawDuet();
+}
+
+function restartBoth() {
+  partner.send(duet.restart());
+  startOver();
+}
+
+function hearPartner(message) {
+  const what = duet?.receive(message);
+  if (what === 'restart') startOver();
+  if (!what) return;
+  songScore.moveOther(duet.tick);
+  drawDuet();
+}
+
+function drawDuet() {
+  if (!duet) return;
+  const { together, streaks, over } = duet;
+  const both = together.filter(Boolean).length;
+  $('pairs').replaceChildren(...duet.mine.map((mine, i) => {
+    const pair = document.createElement('li');
+    pair.className = `${together[i] ? 'both' : ''} ${together[i] && together[i - 1] ? 'joined' : ''}`;
+    for (const result of [mine, duet.theirs[i]]) {
+      const dot = document.createElement('i');
+      dot.className = result ?? '';
+      dot.textContent = label(follower.steps[i].midis);
+      pair.append(dot);
+    }
+    return pair;
+  }));
+  $('duet').classList.toggle('hot', streaks.now > 2 && !over);
+  const text = over
+    ? `Finished: ${both} of ${duet.count} notes together, longest streak ${streaks.best}.${both === duet.count ? ' Perfect!' : ''} Press Start again to play again.`
+    : streaks.now > 1 ? `${streaks.now} in a row together` : 'Notes light up when you both play them right and on your own beat.';
+  if ($('streak').textContent !== text) $('streak').textContent = text;
+}
+
+function showGame(state, text = '') {
+  $('game').dataset.state = state;
+  $('game').hidden = false;
+  $('invite').hidden = true;
+  $('game-text').textContent = text;
+  $('game-yes').hidden = state !== 'ask';
+  $('game-yes').textContent = joining ? 'Join the game' : 'Create a game';
+  $('game-ask').hidden = state !== 'ask';
+  $('game-link').hidden = state !== 'waiting';
+  $('game-no').textContent = state === 'ask' ? 'Cancel' : state === 'over' ? 'Close' : 'Leave the game';
+  $('duet').hidden = state !== 'playing';
+}
+
+function askGame() {
+  showGame('ask', joining ? 'Someone invited you to play level 1 together: one octave of G major.' : 'Play level 1 together: one octave of G major. You each play at your own tempo and see each other’s line move.');
+}
+
+function endGame() {
+  partner?.close();
+  partner = duet = null;
+  songScore.moveOther(null);
+  updateButtons();
+}
+
+function leaveGame() {
+  endGame();
+  joining = null;
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  $('game').hidden = true;
+  $('invite').hidden = false;
+}
+
+function openGame() {
+  if (session) finish();
+  update({ music: 'scale', mode: 'auto' });
+  openMusic();
+  showGame('busy', 'Connecting…');
+  const waiting = 'Send this link to the other player, and keep this page open.';
+  partner = connect({
+    id: joining,
+    onReady(id) {
+      $('game-url').value = `${location.origin}${location.pathname}#game=${id}`;
+      showGame('waiting', waiting);
+    },
+    onJoin() {
+      duet = new Duet(follower.steps.length);
+      showGame('playing', 'You are connected. Both press Start listening and play whenever you like.');
+      startOver();
+    },
+    onMessage: hearPartner,
+    onLeave() {
+      duet = null;
+      songScore.moveOther(null);
+      updateButtons();
+      if (joining) {
+        endGame();
+        showGame('over', 'The other player left.');
+      } else showGame('waiting', `The other player left. ${waiting}`);
+    },
+    onProblem(text) {
+      endGame();
+      showGame('over', text);
+    },
+  });
+}
+
+$('invite').onclick = askGame;
+$('game-yes').onclick = openGame;
+$('game-no').onclick = leaveGame;
+$('game-copy').onclick = async () => {
+  $('game-url').select();
+  try {
+    await navigator.clipboard.writeText($('game-url').value);
+    $('game-copy').textContent = 'Copied';
+    setTimeout(() => ($('game-copy').textContent = 'Copy link'), 2000);
+  } catch {
+    // The link is selected, so it can still be copied by hand.
+  }
+};
+function readLink() {
+  const id = /^#game=([\w-]{8,64})$/.exec(location.hash)?.[1];
+  if (!id) return;
+  if (partner) endGame();
+  joining = id;
+  askGame();
+}
+addEventListener('hashchange', readLink);
+
 // ---- Controls ----
 
 function update(change) {
@@ -502,12 +674,14 @@ $('clear').onclick = () => {
   redraw();
 };
 $('restart').onclick = () => {
+  if (duet) return restartBoth();
   follower.restart();
   tempo.reset();
   showProgress();
 };
 const changeMusic = (change) => {
   if (session) finish('Stopped, because the music was changed.');
+  if (partner && change.music !== 'scale') leaveGame();
   update(change);
   openMusic();
 };
@@ -560,6 +734,7 @@ $('tick').onchange = (e) => update({ tick: e.target.checked });
 $('device').onchange = () => session?.kind === 'mic' && finish('Microphone changed. Start listening again.');
 
 openMusic();
+readLink();
 showNow(null);
 redraw();
 new ResizeObserver(redraw).observe($('score'));

@@ -14,6 +14,7 @@
   --red: light-dark(#c92f22, #ff7a68);
   --right: light-dark(#0a7f55, #4fd6a0);
   --wrong: light-dark(#c4776f, #b0685f);
+  --other: light-dark(#2350c4, #8fb0ff);
   --field: light-dark(#ffffff, #0a2a23);
 }
 * { box-sizing: border-box; min-width: 0; }
@@ -105,11 +106,34 @@ button.main.live { background: light-dark(#c92f22, #b3281c); border-color: trans
 #strings li.ready { opacity: 1; }
 #strings li.on { opacity: 1; font-size: 30px; color: light-dark(#a8231a, #ff8f80); }
 
-[data-music='free'] .song-only, [data-music='etude'] .free-only { display: none !important; }
+[data-music='free'] .song-only, [data-music='song'] .free-only, body:not([data-song='etude']) .etude-only { display: none !important; }
 
 #song { display: flex; overflow-x: auto; position: relative; min-height: 424px; padding-bottom: 92px; }
 #song svg { display: block; pointer-events: none; }
 .clef { position: sticky; left: 0; z-index: 1; flex: none; background: var(--paper); }
+#song .line.other { background: var(--other); transition: transform 0.12s linear; }
+#game { display: grid; gap: 14px; padding-block: 22px; border-bottom: 1.5px solid var(--line); }
+#game > p { max-width: 68ch; }
+#game-text { font-size: 19px; font-weight: 600; }
+#game-link { display: flex; gap: 8px; }
+#game-link input { flex: 1; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--field); }
+#game-yes { background: var(--ink); color: var(--paper); }
+#duet { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; max-width: 720px; }
+#duet .names { display: grid; grid-template-rows: 44px 44px; gap: 10px; align-items: center; font-weight: 700; }
+#duet .names span:first-child { color: var(--red); }
+#duet .names span:last-child { color: var(--other); }
+#pairs { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+#pairs li { position: relative; display: grid; gap: 10px; grid-template-rows: 44px 44px; justify-items: center; }
+#pairs i { z-index: 1; width: min(44px, 94%); height: 44px; display: grid; place-items: center; border: 2px solid var(--line); border-radius: 22px; background: var(--paper); font-style: normal; font-weight: 700; font-size: 15px; }
+#pairs .beat { border-color: var(--right); color: var(--right); }
+#pairs .off { border: 2px dashed var(--right); color: var(--right); }
+#pairs .missed { opacity: 0.45; text-decoration: line-through; }
+/* A note played together joins the two, and a streak joins the notes. */
+#pairs .both::before { content: ''; position: absolute; inset: 0 auto; left: 50%; width: min(44px, 94%); height: 98px; transform: translateX(-50%); border-radius: 22px; background: var(--right); }
+#pairs .joined::after { content: ''; position: absolute; top: 37px; right: 50%; width: 100%; height: 24px; background: var(--right); }
+#pairs .both i { border-color: transparent; background: none; color: var(--paper); }
+#streak { grid-column: 2; font-size: 19px; transition: font-size 0.2s; }
+.hot #streak { font-size: 30px; line-height: 1.1; color: var(--right); }
 #song .road { position: absolute; left: 0; bottom: 0; height: 92px; }
 .road path { fill: none; }
 .road .ahead { stroke: var(--line); stroke-width: 24; }
@@ -161,4 +185,4 @@ a { color: inherit; }
   .settings .check { flex-basis: 100%; }
   .bar .push { margin-left: 0; }
 }
-@media (prefers-reduced-motion: reduce) { .needle { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .needle, #streak, #song .line.other { transition: none; } }
