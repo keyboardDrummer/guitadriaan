@@ -135,6 +135,13 @@ export class Metronome {
     return this.pace ? this.from.time + (tick - this.from.tick) * this.pace : null;
   }
 
+  // The first beat from `time` on. When the beats have just been moved, the one that sounded last,
+  // at `before`, does not come again.
+  nextBeat(time, before = -Infinity) {
+    const from = Math.max(time, before + 6 * this.pace);
+    return Math.ceil((this.from.tick + (from - this.from.time) / this.pace) / 12);
+  }
+
   // To be told after every right note.
   follow(tracker) {
     const last = tracker.points.at(-1);
@@ -143,8 +150,9 @@ export class Metronome {
     if (bar !== this.bar) {
       if (!this.perTick && tracker.points.length < 4) return;
       const start = bar * this.barTicks;
-      const bpm = tracker.between(start - this.barTicks, start, this.barTicks * 0.6);
-      this.perTick = bpm ? 5 / bpm : tracker.steady;
+      // After a jump, the bar before this one was played some other time.
+      const bpm = this.bar === null || bar === this.bar + 1 ? tracker.between(start - this.barTicks, start, this.barTicks * 0.6) : null;
+      this.perTick = bpm ? 5 / bpm : (this.bar !== null && tracker.points.length < 4 && this.perTick) || tracker.steady;
       this.bar = bar;
       this.tempos.set(bar, this.bpm);
     }
