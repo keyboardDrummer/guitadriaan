@@ -428,6 +428,7 @@ test('three plucks of an open string are a command', () => {
   assert.deepEqual(given(plucks([45, 45, 45], 1.5)), [], 'too slow');
   assert.deepEqual(given(plucks([45, 45, 45], 0.05)), [], 'one pluck heard more than once');
   assert.deepEqual(given(plucks([47, 47, 47])), [], 'not an open string');
+  assert.deepEqual(given(plucks([40, 40, 40], 0.4, { struck: 0.4 })), [], 'other notes over a ringing string');
   assert.deepEqual(given(plucks([[45, 52], [45, 52], [45, 52]])), [], 'a chord');
   assert.deepEqual(given(plucks([45, [45, 57], 45])), ['back'], 'heard with its octave');
   assert.deepEqual(given(plucks([[45, 64], [45, 64], [45, 64]], 0.4, { added: [45] })), ['back'], 'over a ringing string');

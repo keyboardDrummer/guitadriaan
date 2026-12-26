@@ -653,7 +653,7 @@ function hint() {
   const listening = session?.kind === 'mic';
   if (session?.kind === 'demo') return '';
   if (!listening) return 'Turn on the microphone at the top to play.';
-  if (commands.count === 2 && available().includes(commands.started)) return `Once more ${commands.started.letter}: ${LABELS[commands.started.id]().toLowerCase()}.`;
+  if (commands.nearly && available().includes(commands.started)) return `Once more ${commands.started.letter}: ${LABELS[commands.started.id]().toLowerCase()}.`;
   if (paused) return 'Paused. Play an open E string three times to continue.';
   if (done) return 'Finished! Play the open G string three times to play it again.';
   if (loop !== null) return `Repeating bar ${bar + 1}. Play the open D string three times to go on.`;
