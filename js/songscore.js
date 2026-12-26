@@ -3,7 +3,8 @@
 import { fingering } from './guitar.js';
 import { SHARP_KEYS } from './score.js';
 
-const HEIGHT = 294;
+const HEIGHT = 326;
+const CURVE = 296; // height of the tempo curve's middle
 const TOP = 40;
 const TAB_TOP = 152;
 const SCALE = 1.2;
@@ -108,18 +109,29 @@ export class SongScore {
     this.x = null;
   }
 
-  update(smooth = true, marks = new Map()) {
+  update(smooth = true, tempo = null) {
     const { steps, state, at, done } = this.follower;
     const visits = this.visits();
     this.bars.forEach((el, bar) => {
       const items = [];
       steps.forEach((s, i) => {
-        if (s.bar === bar && s.visit === visits[bar]) items.push({ step: s.step, ...state[i], next: i === at, mark: marks.get(i) });
+        if (s.bar === bar && s.visit === visits[bar]) items.push({ step: s.step, ...state[i], next: i === at, mark: tempo?.marks.get(i)?.faster });
       });
-      const signature = JSON.stringify(items);
+      const from = visits[bar] * this.song.beats * 12;
+      const length = this.song.beats * 12;
+      const pace = {
+        // Too little of a bar says nothing about the whole of it.
+        bpm: Math.round(tempo?.between(from, from + length, length * 0.6) ?? 0),
+        // The tempo around each note: a beat before it and a beat after it.
+        curve: items.map(({ step, played }) => {
+          const near = played && tempo?.between(from + step.tick - 12, from + step.tick + 12, 16);
+          return near ? Math.round(Math.max(-14, Math.min(14, 45 * Math.log2(near / tempo.base)))) : null;
+        }),
+      };
+      const signature = JSON.stringify([items, pace]);
       if (this.drawn[bar] === signature) return;
       this.drawn[bar] = signature;
-      this.drawBar(el, bar, items);
+      this.drawBar(el, bar, items, pace);
     });
     // While the line is moving, the score follows that instead.
     if (!this.line.hidden && !calm()) return;
@@ -130,7 +142,7 @@ export class SongScore {
     this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm() ? 'smooth' : 'instant' });
   }
 
-  drawBar(el, bar, items) {
+  drawBar(el, bar, items, pace) {
     const VF = Vex.Flow;
     const wrongCount = items.reduce((sum, i) => sum + Math.min(4, i.wrong.length), 0);
     const first = bar === 0 ? 24 : 0;
@@ -214,7 +226,20 @@ export class SongScore {
     for (const part of [...beams, ...tuplets]) part.setContext(ctx).draw();
     this.places[bar] = items.map(({ step }, i) => [step.tick, (upper[i].getAbsoluteX() + 6) * SCALE]);
     ctx.setFont('sans-serif', 11, 'bold');
-    items.forEach(({ mark }, i) => mark && ctx.fillText(`${mark.faster ? '▲' : '▼'} ${mark.bpm}`, upper[i].getAbsoluteX(), HEIGHT - 5));
+    if (pace.bpm) ctx.fillText(`♩ = ${pace.bpm}`, 5, HEIGHT - 5);
+    items.forEach(({ mark }, i) => mark !== undefined && ctx.fillText(mark ? '▲' : '▼', upper[i].getAbsoluteX(), HEIGHT - 5));
+    let drawing = false;
+    ctx.setLineWidth(1.6);
+    ctx.beginPath();
+    pace.curve.forEach((height, i) => {
+      if (height === null) return (drawing = false);
+      const at = [upper[i].getAbsoluteX() + 6, CURVE - height];
+      if (drawing) ctx.lineTo(...at);
+      else ctx.moveTo(i ? at[0] : 0, at[1]);
+      ctx.lineTo(i === items.length - 1 && items.length > 3 ? width : at[0], at[1]);
+      drawing = true;
+    });
+    ctx.stroke();
     for (const [note, mark] of marks) note.getSVGElement()?.classList.add(mark);
   }
 }

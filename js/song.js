@@ -75,6 +75,7 @@ export class Follower {
     this.state = this.steps.map(() => ({ played: false, wrong: [] }));
     this.recent = []; // what was heard since the last right note
     this.heardCount = 0;
+    this.held = null; // the first note that came too soon to be sure of
     this.lastTime = -Infinity;
   }
 
@@ -98,32 +99,68 @@ export class Follower {
     return step.midis.length > 1 && midis.some((m) => step.midis.some((s) => Math.abs(s - m) === 12));
   }
 
+  // At a steady tempo, a note is expected at its own moment. Is it still too early for this one?
+  // `perTick` is the player's tempo in seconds, when known.
+  tooSoon(index, time, perTick) {
+    if (!perTick || !this.at) return false;
+    const from = this.steps[this.at - 1].tick;
+    const due = this.steps[index].tick - from;
+    // To leave notes out, the moment must be nearer to the later note than to the one before it.
+    const least = index === this.at ? 0.55 * due : (due + this.steps[index - 1].tick - from) / 2;
+    return (time - this.lastTime) / perTick < least;
+  }
+
   // Takes a note event from the detector. Returns 'right', 'wrong', or null when the sound tells
   // us nothing certain.
-  hear({ midis, added = midis, gainedAt = () => false, time = 0, legato = false }) {
+  hear({ midis, added = midis, gainedAt = () => false, time = 0, legato = false, perTick = null }) {
     if (this.done) return null;
     const fits = (index) => this.fits(index, midis) || this.fits(index, added);
-    if (fits(this.at)) return this.accept(this.at, time);
+    // What should still be sounding: the last note on each string.
+    const past = this.steps.slice(Math.max(0, this.at - 9), this.at);
+    const bass = past.findLast((s) => s.step.bass)?.step.bass.midi;
+    const ringing = new Set([bass, ...past.slice(-3).flatMap((s) => s.midis)]);
+    // One early note may be the last one sounding on: its overtones, or a finger touching a string.
+    // After a second, the player must have changed tempo.
+    const trusted = this.held && time - this.held.time > 0.12;
+    const early = (index) => !trusted && this.tooSoon(index, time, perTick);
+    if (fits(this.at)) {
+      const overtone = (m) => [...ringing].some((r) => [0, 12, 19, 24, 28].includes(m - r));
+      const fresh = this.steps[this.at].midis.some((m) => added.includes(m) && !overtone(m));
+      if (fresh || !early(this.at)) return this.accept(this.at, time);
+      this.held ??= { time, index: this.at };
+      return null;
+    }
     // One string plucked can be heard twice.
     if (time - this.lastTime < 0.12 && this.at > 0 && fits(this.at - 1)) return null;
     // This piece has no slurs, so an unexpected pitch change is a string ringing on.
     if (legato) return null;
 
-    // What should still be sounding: the last note on each string.
-    const past = this.steps.slice(Math.max(0, this.at - 9), this.at);
-    const bass = past.findLast((s) => s.step.bass)?.step.bass.midi;
-    const ringing = new Set([bass, ...past.slice(-3).flatMap((s) => s.midis)]);
     const strange = added.filter((m) => !ringing.has(m) && !ringing.has(m - 12));
     // Only old strings were recognised, or a phantom whose overtones are the expected note: check
     // whether the expected note itself is in there.
     const phantom = (low, midi) => [12, 19, 24, 28, 31].includes(midi - low);
     const here = this.steps[this.at].midis;
-    if (here.some((m) => gainedAt(m) && strange.every((s) => phantom(s, m)))) return this.accept(this.at, time);
+    // When it is time for the note after that one, and that is what sounds, believe the clock.
+    const later = !!perTick && fits(this.at + 1) && !this.tooSoon(this.at + 1, time, perTick) && (!this.steps[this.at + 2] || this.tooSoon(this.at + 2, time, perTick));
+    if (!early(this.at) && !later && here.some((m) => gainedAt(m) && strange.every((s) => phantom(s, m)))) return this.accept(this.at, time);
     // A single note that was left out, or not heard.
-    if (fits(this.at + 1)) return this.accept(this.at + 1, time);
+    if (fits(this.at + 1)) {
+      if (early(this.at + 1)) {
+        this.held ??= { time, index: this.at + 1 };
+        return null;
+      }
+      if (trusted && this.held.index === this.at) this.state[this.at].played = true;
+      return this.accept(this.at + 1, time);
+    }
+    // The held note was that later one after all, and this one follows it.
+    if (trusted && this.held.index === this.at + 1 && fits(this.at + 2)) {
+      this.state[this.at + 1].played = true;
+      return this.accept(this.at + 2, time);
+    }
     // A new bass note or chord is unmistakable, even after two missing notes.
     for (const index of [this.at + 2, this.at + 3]) {
-      const target = this.steps[index]?.midis ?? [];
+      if (!this.steps[index] || early(index)) continue;
+      const target = this.steps[index].midis;
       const sure = target.filter((m) => added.includes(m) && !ringing.has(m));
       if (target.length > 1 && (sure.length > 1 || sure.includes(target[0]))) return this.accept(index, time);
     }
@@ -154,6 +191,7 @@ export class Follower {
     this.state[index].played = true;
     this.at = index + 1;
     this.recent = [];
+    this.held = null;
     this.lastTime = time;
     return 'right';
   }

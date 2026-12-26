@@ -202,6 +202,37 @@ test('speeding up and slowing down are marked where they happen', () => {
   assert.ok(marks.every(([i, m]) => m.faster === i < 50));
 });
 
+test('the tempo is known for each bar, without the hesitations', () => {
+  const tracker = track((i) => (i < 45 ? 80 : 100), 90, 40);
+  const bars = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((bar) => tracker.between(bar * 36, bar * 36 + 36));
+  bars.forEach((bpm, i) => assert.ok(Math.abs(bpm - (i < 5 ? 80 : 100)) < 3, `bar ${i + 1}: ${bpm}`));
+  assert.equal(tracker.between(10 * 36, 11 * 36), null);
+});
+
+test('at a steady tempo, a note that sounds too soon does not move the score', () => {
+  const start = () => {
+    const f = new Follower(ETUDE);
+    for (let i = 0; i < 4; i++) f.hear({ midis: f.steps[i].midis, time: i * 0.24, perTick: 0.06 });
+    return f;
+  };
+  // The next note is the third harmonic of the ringing bass.
+  let f = start();
+  const next = f.steps[4].midis;
+  assert.equal(f.hear({ midis: next, time: 0.8, perTick: 0.06 }), null);
+  assert.equal(f.at, 4);
+  assert.equal(f.hear({ midis: next, time: 0.96, perTick: 0.06 }), 'right');
+  // The one after it does not count yet either.
+  assert.equal(f.hear({ midis: f.steps[6].midis, time: 1.06, perTick: 0.06 }), null);
+  assert.equal(f.at, 5);
+  // Without a known tempo every right note counts.
+  f = start();
+  assert.equal(f.hear({ midis: next, time: 0.8 }), 'right');
+  // Suddenly playing twice as fast is followed after one note.
+  f = start();
+  for (let i = 4; i < 9; i++) f.hear({ midis: f.steps[i].midis, time: 0.72 + (i - 3) * 0.125, perTick: 0.06 });
+  assert.ok(f.at >= 8, `at ${f.at}`);
+});
+
 test('the line moves evenly, and waits when the player stops', () => {
   const tracker = track(() => 60, 10);
   const { tick, time } = tracker.points.at(-1);

@@ -15,6 +15,31 @@ export class TempoTracker {
     this.marks = new Map(); // step index -> { faster, bpm }
     this.odd = 0;
     this.changed = 0;
+    this.gaps = new Map(); // tick -> { ticks, seconds } since the note before, hesitations left out
+    this.base = null; // the first tempo measured, for drawing the others against
+  }
+
+  // Seconds per tick, as far as the next note can be expected at that pace.
+  get steady() {
+    return this.odd < 2 ? this.perTick : null;
+  }
+
+  // Beats per minute over a stretch of the piece, or null when too little of it was played.
+  between(from, to, least = 12) {
+    let ticks = 0;
+    let seconds = 0;
+    for (const [tick, gap] of this.gaps) {
+      if (tick > to || tick - gap.ticks < from) continue;
+      ticks += gap.ticks;
+      seconds += gap.seconds;
+    }
+    return ticks >= least ? (5 * ticks) / seconds : null;
+  }
+
+  // When the player should reach a position further on, in seconds.
+  timeOf(tick) {
+    const last = this.points.at(-1);
+    return last && this.steady ? last.time + (tick - last.tick) * this.steady : null;
   }
 
   get bpm() {
@@ -42,10 +67,12 @@ export class TempoTracker {
       }
     }
     this.odd = 0;
+    if (last) this.gaps.set(tick, { ticks: tick - last.tick, seconds: time - last.time });
     this.points.push(point);
     if (this.points.length > WINDOW) this.points.shift();
     if (this.points.length < 4) return;
     this.perTick = this.slope();
+    this.base ??= this.bpm;
     if (this.points.length === WINDOW) this.compare();
   }
 

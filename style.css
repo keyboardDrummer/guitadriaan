@@ -75,10 +75,10 @@ button.main.live { background: light-dark(#c92f22, #b3281c); border-color: trans
 
 [data-music='free'] .song-only, [data-music='etude'] .free-only { display: none !important; }
 
-#song { display: flex; overflow-x: auto; position: relative; min-height: 354px; }
+#song { display: flex; overflow-x: auto; position: relative; min-height: 392px; }
 #song svg { display: block; pointer-events: none; }
 .clef { position: sticky; left: 0; z-index: 1; flex: none; background: var(--paper); }
-#song .line { position: absolute; left: -1px; top: 40px; bottom: 42px; width: 3px; border-radius: 2px; background: var(--red); opacity: 0.7; pointer-events: none; }
+#song .line { position: absolute; left: -1px; top: 40px; bottom: 80px; width: 3px; border-radius: 2px; background: var(--red); opacity: 0.7; pointer-events: none; }
 button.measure, button.measure:hover:not(:disabled) { flex: none; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
 button.measure:focus-visible { outline-offset: -3px; }
 .after { flex: 0 0 45%; }
