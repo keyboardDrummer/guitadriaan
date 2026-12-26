@@ -204,7 +204,7 @@ test('the metronome keeps its tempo within a bar, and adjusts at the next one', 
     tracker.hear(i * 4, time + (random() - 0.5) * 0.03, i);
     metronome.follow(tracker);
     (seen[Math.floor(i / 9)] ??= new Set()).add(metronome.bpm);
-    if (i > 9) assert.ok(Math.abs(metronome.timeOf(i * 4) - time) < 0.27, `note ${i}: ${metronome.timeOf(i * 4) - time}`);
+    if (i > 9) assert.ok(Math.abs(metronome.timeOf(i * 4) - time) < 0.06, `note ${i}: ${metronome.timeOf(i * 4) - time}`);
     time += 60 / (i < 45 ? 80 : 92) / 3;
   }
   assert.ok(seen.slice(1).every((bar) => bar.size === 1));

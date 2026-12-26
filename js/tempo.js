@@ -110,7 +110,8 @@ export class TempoTracker {
   }
 }
 
-// A metronome that goes along with the player but stays steady: its tempo only changes at each new bar.
+// A metronome that goes along with the player: its beats follow the notes, but the tempo it
+// shows only changes at each new bar.
 export class Metronome {
   constructor(barTicks) {
     this.barTicks = barTicks;
@@ -118,7 +119,8 @@ export class Metronome {
   }
 
   reset() {
-    this.perTick = null; // seconds
+    this.perTick = null; // seconds, for this bar
+    this.pace = null; // the same, but closer to how the player goes right now
     this.bar = null;
     this.tempos = new Map(); // bar -> beats per minute
     this.from = null; // { tick, time } from which the beats are counted
@@ -130,7 +132,7 @@ export class Metronome {
 
   // When a position in the piece comes by, in seconds.
   timeOf(tick) {
-    return this.perTick ? this.from.time + (tick - this.from.tick) * this.perTick : null;
+    return this.pace ? this.from.time + (tick - this.from.tick) * this.pace : null;
   }
 
   // To be told after every right note.
@@ -138,9 +140,6 @@ export class Metronome {
     const last = tracker.points.at(-1);
     if (!last || !tracker.steady) return;
     const bar = Math.floor(last.tick / this.barTicks);
-    // A hesitation moves the beats, but not the tempo.
-    const lost = this.perTick && Math.abs(last.time - this.timeOf(last.tick)) > 4 * this.perTick;
-    if (bar === this.bar && !lost) return;
     if (bar !== this.bar) {
       if (!this.perTick && tracker.points.length < 4) return;
       const start = bar * this.barTicks;
@@ -149,9 +148,10 @@ export class Metronome {
       this.bar = bar;
       this.tempos.set(bar, this.bpm);
     }
-    // The beat lies in the middle of the recent notes, not on the last one.
-    const { points } = tracker;
-    const off = points.reduce((sum, p) => sum + p.time - last.time + (last.tick - p.tick) * tracker.steady, 0) / points.length;
-    this.from = { tick: last.tick, time: last.time + off };
+    // The beats are lined up with the player again after every note. The middle one of the last
+    // three counts, so that a single uneven note does not move them.
+    this.pace = 0.25 * this.perTick + 0.75 * tracker.steady;
+    const starts = tracker.points.slice(-3).map((p) => p.time + (last.tick - p.tick) * this.pace).sort((a, b) => a - b);
+    this.from = { tick: last.tick, time: starts[starts.length >> 1] };
   }
 }

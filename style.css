@@ -72,7 +72,7 @@ button.main.live { background: light-dark(#c92f22, #b3281c); border-color: trans
 .pair { display: flex; gap: 6px; }
 .settings .check { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 16px; }
 .check input { width: 20px; height: 20px; accent-color: var(--red); }
-[data-mode='auto'] .click-only, [data-mode='click'] .auto-only { display: none !important; }
+[data-music='free'][data-mode='auto'] .beat-only, [data-mode='auto'] .click-only, [data-mode='click'] .auto-only { display: none !important; }
 
 #setup { display: none; }
 [data-setup] #setup { display: grid; }

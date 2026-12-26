@@ -13,8 +13,8 @@ import { connect } from './net.js';
 const $ = (id) => document.getElementById(id);
 const score = new Score($('score'));
 
-const SAVED = ['music', 'repeats', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'click', 'tick'];
-let settings = { music: 'free', repeats: false, mode: 'auto', bpm: 90, beats: 4, grid: 'sixteenth', names: 'sharps', sensitivity: 50, click: true, tick: false };
+const SAVED = ['music', 'repeats', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'click', 'tick', 'shift'];
+let settings = { music: 'free', repeats: false, mode: 'auto', bpm: 90, beats: 4, grid: 'sixteenth', names: 'sharps', sensitivity: 50, click: true, tick: false, shift: 0 };
 try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem('guitadriaan') ?? '{}') };
 } catch {
@@ -101,7 +101,7 @@ function flash() {
 }
 
 // Keeps the line moving at the player's tempo. `now` gives the time on the clock of the notes,
-// and `delay` how far that runs behind the sound we send out.
+// and `delay` how long it takes before the player hears a sound we send out.
 function runLine(now, delay = 0) {
   if (!follower) return;
   const own = session;
@@ -124,7 +124,7 @@ function runLine(now, delay = 0) {
       if (beat * 12 <= follower.steps.at(-1).tick && time <= tempo.until(next.tick) && wait > -0.03 && wait < 0.1) {
         const first = beat % song.beats === 0;
         if (settings.tick) soundClick(ctx.currentTime + Math.max(0, wait), first);
-        setTimeout(flash, wait * 1000);
+        setTimeout(flash, (wait + delay) * 1000);
         ticked = beat;
       }
     }
@@ -204,7 +204,8 @@ function makeDetector(sampleRate, startTime, delay, options) {
     sampleRate,
     (e) => {
       if (e.type === 'frame') return showFrame(e);
-      const time = startTime + e.time - delay;
+      // The player can correct for delays that the browser does not know about.
+      const time = startTime + e.time - delay - (session?.kind === 'mic' ? settings.shift / 1000 : 0);
       if (e.type === 'note') {
         notes.push({ id: e.id, time, end: null, midis: e.midis });
         showNow(e.midis);
@@ -311,7 +312,8 @@ async function listen({ setUp = false } = {}) {
   const ready = click ? 'Counting in one bar…' : follower ? 'Listening. The score waits for you and moves on with each right note.' : 'Listening. Play something.';
   begin('mic', ready);
   // How much later the microphone hears the player than the player hears a click.
-  const delay = click || follower ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) + (track.getSettings().latency || 0) : 0;
+  const sending = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+  const delay = click || follower ? sending + (track.getSettings().latency || 0) : 0;
   const source = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'capture', { numberOfOutputs: 0 });
   let detector = null;
@@ -347,7 +349,7 @@ async function listen({ setUp = false } = {}) {
     });
   } else if (click) stopClick = startClick();
   track.onended = () => session === own && finish('The microphone was disconnected.');
-  runLine(() => ctx.currentTime - delay, delay);
+  runLine(() => ctx.currentTime - sending, sending);
   own.stop = () => {
     setup?.close();
     detector?.flush();
@@ -661,7 +663,7 @@ function update(change) {
 
 function showSettings() {
   $('repeats').checked = settings.repeats;
-  for (const key of ['music', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity']) {
+  for (const key of ['music', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'shift']) {
     if (document.activeElement !== $(key) || $(key).type !== 'number') $(key).value = settings[key];
   }
   $('setup-sensitivity').value = settings.sensitivity;
@@ -746,6 +748,7 @@ $('grid').onchange = (e) => update({ grid: e.target.value });
 $('names').onchange = (e) => update({ names: e.target.value });
 for (const id of ['sensitivity', 'setup-sensitivity']) $(id).oninput = (e) => update({ sensitivity: +e.target.value });
 $('click').onchange = (e) => update({ click: e.target.checked });
+$('shift').oninput = (e) => update({ shift: +e.target.value });
 $('tick').onchange = (e) => update({ tick: e.target.checked });
 $('device').onchange = () => session?.kind === 'mic' && finish('Microphone changed. Start listening again.');
 

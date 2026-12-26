@@ -116,9 +116,12 @@ export class SongScore {
   // Moves the line to a position in ticks, and the score along with it.
   moveLine(tick) {
     const x = this.placeOf(tick);
-    // Glide over small corrections; jump only when far off.
+    // Move along at full speed, and glide over small corrections; jump only when far off.
+    const step = x - this.aim;
+    const along = step > 0 && step < 25 ? step : 0;
     const far = this.x === null || Math.abs(x - this.x) > 300;
-    this.x = far ? x : this.x + (x - this.x) * 0.3;
+    this.x = far ? x : this.x + along + (x - this.x - along) * 0.2;
+    this.aim = x;
     this.line.hidden = false;
     this.line.style.transform = `translateX(${this.x}px)`;
     if (!calm()) this.root.scrollLeft = this.x - this.root.clientWidth * 0.4;
