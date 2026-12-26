@@ -146,9 +146,10 @@ test('every bar of the study is full and playable', () => {
 
 test('following the study: right, wrong, skipped and lost', () => {
   const f = new Follower(ETUDE);
-  const play = (i) => f.hear({ midis: f.steps[i].midis });
+  let time = 0;
+  const play = (i) => f.hear({ midis: f.steps[i].midis, time: time++ });
   assert.equal(play(0), 'right');
-  assert.equal(f.hear({ midis: [61] }), 'wrong');
+  assert.equal(f.hear({ midis: [61], time: time++ }), 'wrong');
   assert.deepEqual([f.at, f.state[1].wrong.length], [1, 1]);
   assert.equal(play(1), 'right');
   assert.equal(play(3), 'right'); // left one out
@@ -368,6 +369,29 @@ test('setting up notices playing during the quiet step, and other strings', () =
   calibration.go(1);
   assert.equal(calibration.tune(40.03), 3);
   assert.ok(calibration.ready);
+});
+
+test('a chord ringing on does not start the next bar, which has the same notes', () => {
+  const perTick = 0.06;
+  const f = new Follower(ETUDE);
+  const next = f.steps.findIndex((s) => s.bar === 8);
+  const strum = (perTick) => {
+    f.restart(next - 1);
+    f.lastTime = 0;
+    // The three strings one by one, then ringing on, being touched, and heard as overtones.
+    for (const [time, midi] of [[0.72, 55], [0.82, 59], [0.92, 64], [1.1, 59], [1.3, 64], [1.45, 76], [1.6, 64]]) {
+      if (perTick || time < 1) f.hear({ midis: [midi], time, perTick });
+      assert.equal(f.at, next, `after ${midi} at ${time}`);
+    }
+  };
+  strum(perTick);
+  assert.equal(f.wrongCount, 0);
+  assert.equal(f.hear({ midis: [40, 64], time: 0.72 + 24 * perTick, perTick }), 'right');
+  assert.equal(f.at, next + 1);
+  // A player who comes in a little early is still followed.
+  strum(perTick);
+  assert.equal(f.hear({ midis: [40, 64], time: 0.72 + 19 * perTick, perTick }), 'right');
+  strum(null);
 });
 
 let failed = 0;
