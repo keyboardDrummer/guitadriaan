@@ -18,6 +18,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 - If the tempo comes out twice too fast or slow, use the ½× and 2× buttons.
 - Choose "Eighth triplets" for triplet or shuffle rhythms.
 - When playing along, "Tick on every beat" adds a metronome that adjusts to your own tempo at each bar. It starts after a few notes and waits when you stop.
+- If the beat is always a little late or early, use "Shift the beat". Bluetooth headphones in particular add a delay that the browser may not know about.
 - If you miss a note, just play on: the score joins you again where you are.
 - Use headphones when the tick or the metronome click is on.
 
