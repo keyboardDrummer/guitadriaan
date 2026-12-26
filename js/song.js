@@ -110,6 +110,33 @@ export class Follower {
     return (time - this.lastTime) / perTick < least;
   }
 
+  // The step that is due at this moment if the player kept going, or -1 when it falls in between.
+  projected(time, perTick) {
+    if (!perTick || !this.at) return -1;
+    const position = this.steps[this.at - 1].tick + (time - this.lastTime) / perTick;
+    // Up to a bar and a half: further on, a small error in the tempo is a whole note.
+    for (let i = this.at; i < this.steps.length && this.steps[i].tick < this.steps[this.at - 1].tick + 54; i++) {
+      const gap = this.steps[i].tick - this.steps[i - 1].tick;
+      if (Math.abs(this.steps[i].tick - position) < 0.35 * gap) return i;
+    }
+    return -1;
+  }
+
+  // The player went on without us. What was heard meanwhile belongs to the steps it was played at.
+  catchUp(index, time, perTick) {
+    const { wrong } = this.state[this.at];
+    for (const { heard, strange, number, time: then } of this.recent) {
+      const i = this.projected(then, perTick);
+      if (i < 0 || i >= index) continue;
+      const mistake = wrong.findIndex((w) => w.trail === number);
+      if (heard.some((m) => this.steps[i].midis.includes(m))) {
+        this.state[i].played = true;
+        if (mistake >= 0) wrong.splice(mistake, 1);
+      } else if (mistake >= 0 && i > this.at && strange.length) this.state[i].wrong.push(...wrong.splice(mistake, 1));
+    }
+    return this.accept(index, time);
+  }
+
   // Takes a note event from the detector. Returns 'right', 'wrong', or null when the sound tells
   // us nothing certain.
   hear({ midis, added = midis, gainedAt = () => false, time = 0, legato = false, perTick = null }) {
@@ -123,6 +150,12 @@ export class Follower {
     // After a second, the player must have changed tempo.
     const trusted = this.held && time - this.held.time > 0.12;
     const early = (index) => !trusted && this.tooSoon(index, time, perTick);
+    // Notes were missed, by the player or by us, and this is the one that is due now. When nothing
+    // was heard in between, the player probably stopped, so then the expected note comes first.
+    const due = legato ? -1 : this.projected(time, perTick);
+    if (due > this.at + 1 && this.steps[due].midis.some((m) => added.includes(m)) && (this.recent.length || !fits(this.at))) {
+      return this.catchUp(due, time, perTick);
+    }
     if (fits(this.at)) {
       const overtone = (m) => [...ringing].some((r) => [0, 12, 19, 24, 28].includes(m - r));
       const fresh = this.steps[this.at].midis.some((m) => added.includes(m) && !overtone(m));
@@ -167,7 +200,7 @@ export class Follower {
 
     // Anywhere else only counts when at least three of the last four notes fit there.
     const heard = [...midis, ...added];
-    const trail = [...this.recent.slice(-3), heard];
+    const trail = [...this.recent.slice(-3).map((r) => r.heard), heard];
     if (trail.length >= 3) {
       for (const jump of [2, -1, 3, -2, 4, -3, 5, -4, 6, -5, 7, -6, 8, 9, 10, 11, 12]) {
         const end = this.at + jump;
@@ -180,8 +213,8 @@ export class Follower {
         return this.accept(end, time);
       }
     }
-    this.recent.push(heard);
     this.heardCount++;
+    this.recent.push({ heard, strange, time, number: this.heardCount });
     if (!strange.length) return null;
     this.state[this.at].wrong.push({ midis: strange, trail: this.heardCount });
     return 'wrong';

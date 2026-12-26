@@ -233,6 +233,32 @@ test('at a steady tempo, a note that sounds too soon does not move the score', (
   assert.ok(f.at >= 8, `at ${f.at}`);
 });
 
+test('missed notes do not hold up a player who goes on at the same tempo', () => {
+  const f = new Follower(ETUDE);
+  const play = (i, midis = f.steps[i].midis) => f.hear({ midis, time: f.steps[i].tick * 0.06, perTick: 0.06 });
+  for (let i = 0; i < 10; i++) play(i);
+  // Three notes not heard, one wrong, and straight back in.
+  play(13, [61]);
+  play(14);
+  assert.equal(f.at, 15);
+  assert.deepEqual(f.state.flatMap((s, i) => (s.wrong.length ? [i] : [])), [13]);
+  assert.equal(f.rightCount, 11);
+  // After a real stop, the score is still waiting for the next note.
+  f.hear({ midis: f.steps[15].midis, time: 9, perTick: 0.06 });
+  assert.equal(f.at, 16);
+});
+
+test('the line goes on for a while after a missed note, then waits', () => {
+  const tracker = new TempoTracker();
+  for (let i = 0; i < 10; i++) tracker.hear(i * 4, i * 0.24, i);
+  assert.ok(Math.abs(tracker.position(2.8, 40) - 46.7) < 0.1);
+  assert.equal(tracker.position(4, 40), 40);
+  tracker.stir(3.4);
+  assert.ok(tracker.position(4, 40) > 60);
+  tracker.stir(20);
+  assert.equal(tracker.position(20.1, 40), 40);
+});
+
 test('the line moves evenly, and waits when the player stops', () => {
   const tracker = track(() => 60, 10);
   const { tick, time } = tracker.points.at(-1);

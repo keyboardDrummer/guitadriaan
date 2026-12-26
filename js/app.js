@@ -80,7 +80,8 @@ function showProgress(smooth = true) {
   songScore.update(smooth, tempo);
   const { rightCount, wrongCount, steps, done, at } = follower;
   const wrong = `${wrongCount} wrong ${wrongCount === 1 ? 'note' : 'notes'}`;
-  $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${tempo.bpm ? `♩ = ${Math.round(tempo.bpm)}, ` : ''}${wrong}`;
+  $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${wrong}`;
+  $('song-tempo').textContent = `♩ = ${tempo.bpm ? Math.round(tempo.bpm) : '–'}`;
   updateButtons();
 }
 
@@ -100,7 +101,8 @@ function runLine(now, delay = 0) {
       if (ticked * 12 > last + 12) ticked = -1; // went back to an earlier bar
       const beat = Math.max(ticked, Math.floor(last / 12)) + 1;
       const wait = tempo.timeOf(beat * 12) - now() - delay;
-      if (beat * 12 <= next.tick + 12 && wait > -0.03 && wait < 0.1) {
+      const time = tempo.timeOf(beat * 12);
+      if (beat * 12 <= follower.steps.at(-1).tick && time <= tempo.until(next.tick) && wait > -0.03 && wait < 0.1) {
         soundClick(ctx.currentTime + Math.max(0, wait), beat % ETUDE.beats === 0);
         ticked = beat;
       }
@@ -182,6 +184,7 @@ function makeDetector(sampleRate, startTime, delay, options) {
         notes.push({ id: e.id, time, end: null, midis: e.midis });
         showNow(e.midis);
         if (follower) {
+          tempo.stir(time);
           if (follower.hear({ ...e, time, perTick: tempo.steady }) === 'right') tempo.hear(follower.steps[follower.at - 1].tick, time, follower.at - 1);
           showProgress();
         }

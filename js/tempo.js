@@ -14,6 +14,7 @@ export class TempoTracker {
     this.reference = null; // the tempo the last mark was compared with
     this.marks = new Map(); // step index -> { faster, bpm }
     this.odd = 0;
+    this.stirred = -Infinity;
     this.changed = 0;
     this.gaps = new Map(); // tick -> { ticks, seconds } since the note before, hesitations left out
     this.base = null; // the first tempo measured, for drawing the others against
@@ -53,7 +54,9 @@ export class TempoTracker {
     if (last) {
       const ticks = tick - last.tick;
       const pace = (time - last.time) / ticks;
-      if (ticks <= 0 || ticks > 24) {
+      // After a longer gap only the known tempo can tell whether the player kept going.
+      const kept = this.perTick && ticks <= 54 && Math.abs(Math.log(pace / this.perTick)) < 0.12;
+      if (ticks <= 0 || (ticks > 24 && !kept)) {
         this.points = [point]; // jumped elsewhere in the piece
         return;
       }
@@ -101,14 +104,26 @@ export class TempoTracker {
     this.changed = 0;
   }
 
+  // Something was heard, right or not, so the player is still playing.
+  stir(time) {
+    this.stirred = time;
+  }
+
+  // Until when to believe that the player goes on at this tempo, while the score waits for `next`:
+  // a beat after the last sound, but no more than a bar without a right note.
+  until(next) {
+    const last = this.points.at(-1);
+    const due = last.time + (next - last.tick) * this.perTick;
+    const heard = Math.min(this.stirred, last.time + 36 * this.perTick);
+    // Notes are recognised a moment after they sound.
+    return Math.max(due, heard + 12 * this.perTick) + 0.45;
+  }
+
   // Where the player is now. `next` is the position of the note the score is waiting for.
   position(time, next) {
     const last = this.points.at(-1);
-    if (!last || !this.perTick || next <= last.tick) return next;
-    const passed = time - last.time;
-    // Notes are recognised a moment after they sound, so the line may run on a little. When the
-    // player really has stopped, it goes back to wait at the next note.
-    if (passed > (next - last.tick) * this.perTick + 0.45) return next;
-    return last.tick + passed / this.perTick;
+    // When the player really has stopped, the line goes back to wait at the next note.
+    if (!last || !this.perTick || next <= last.tick || time > this.until(next)) return next;
+    return last.tick + (time - last.time) / this.perTick;
   }
 }

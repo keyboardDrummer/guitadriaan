@@ -3,8 +3,9 @@
 import { fingering } from './guitar.js';
 import { SHARP_KEYS } from './score.js';
 
-const HEIGHT = 326;
-const CURVE = 296; // height of the tempo curve's middle
+const HEIGHT = 276;
+const ROAD = 40; // height of the middle of the tempo road, in its own drawing
+const SVG = 'http://www.w3.org/2000/svg';
 const TOP = 40;
 const TAB_TOP = 152;
 const SCALE = 1.2;
@@ -55,7 +56,10 @@ export class SongScore {
     this.line.className = 'line';
     this.line.hidden = true;
     this.x = null;
-    this.root.append(this.line);
+    this.road = document.createElementNS(SVG, 'svg');
+    this.road.setAttribute('class', 'road');
+    this.road.setAttribute('aria-hidden', 'true');
+    this.root.append(this.road, this.line);
     this.update(false);
   }
 
@@ -115,24 +119,14 @@ export class SongScore {
     this.bars.forEach((el, bar) => {
       const items = [];
       steps.forEach((s, i) => {
-        if (s.bar === bar && s.visit === visits[bar]) items.push({ step: s.step, ...state[i], next: i === at, mark: tempo?.marks.get(i)?.faster });
+        if (s.bar === bar && s.visit === visits[bar]) items.push({ step: s.step, ...state[i], next: i === at });
       });
-      const from = visits[bar] * this.song.beats * 12;
-      const length = this.song.beats * 12;
-      const pace = {
-        // Too little of a bar says nothing about the whole of it.
-        bpm: Math.round(tempo?.between(from, from + length, length * 0.6) ?? 0),
-        // The tempo around each note: a beat before it and a beat after it.
-        curve: items.map(({ step, played }) => {
-          const near = played && tempo?.between(from + step.tick - 12, from + step.tick + 12, 16);
-          return near ? Math.round(Math.max(-14, Math.min(14, 45 * Math.log2(near / tempo.base)))) : null;
-        }),
-      };
-      const signature = JSON.stringify([items, pace]);
+      const signature = JSON.stringify(items);
       if (this.drawn[bar] === signature) return;
       this.drawn[bar] = signature;
-      this.drawBar(el, bar, items, pace);
+      this.drawBar(el, bar, items);
     });
+    this.drawRoad(visits, tempo);
     // While the line is moving, the score follows that instead.
     if (!this.line.hidden && !calm()) return;
     const target = done ? this.bars.at(-1) : this.root.querySelector('.next');
@@ -142,7 +136,63 @@ export class SongScore {
     this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm() ? 'smooth' : 'instant' });
   }
 
-  drawBar(el, bar, items, pace) {
+  // The tempo as a road under the whole piece: up is faster, down is slower.
+  drawRoad(visits, tempo) {
+    const length = this.song.beats * 12;
+    const { steps, at: next } = this.follower;
+    const now = steps[next - 1]?.tick ?? -1;
+    const points = []; // [x, height, tempo a beat later compared with a beat earlier, driven]
+    const labels = [];
+    let height = 0;
+    this.bars.forEach((el, bar) => {
+      const from = visits[bar] * length;
+      const bpm = tempo?.between(from, from + length, length * 0.6);
+      if (bpm) labels.push([el.offsetLeft + 6, `♩ = ${Math.round(bpm)}`]);
+      for (const [tick, x] of this.places[bar]) {
+        const at = from + tick;
+        const near = tempo?.between(at - 12, at + 12, 16);
+        // Without a measurement here the road just goes on.
+        if (near) height = Math.max(-16, Math.min(16, 55 * Math.log2(near / tempo.base)));
+        const before = tempo?.between(at - 24, at, 16);
+        const after = tempo?.between(at, at + 24, 16);
+        points.push([el.offsetLeft + x, height, before && after ? after / before : 1, at <= now]);
+      }
+    });
+    const last = this.bars.at(-1);
+    const width = last.offsetLeft + last.offsetWidth;
+    const reached = points.findLastIndex((p) => p[3]);
+    points.unshift([this.bars[0].offsetLeft, points[0][1], 1, false]);
+    points.push([width, height, 1, false]);
+    // Curves with level ends, so that the road has no corners.
+    const path = (list) => list.map(([x, h], i) => {
+      const y = ROAD - h;
+      if (!i) return `M${x} ${y}`;
+      const middle = (list[i - 1][0] + x) / 2;
+      return `C${middle} ${ROAD - list[i - 1][1]} ${middle} ${y} ${x} ${y}`;
+    }).join('');
+    const add = (tag, attributes, text = '') => {
+      const el = document.createElementNS(SVG, tag);
+      for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
+      el.textContent = text;
+      return el;
+    };
+    const driven = points.slice(0, reached + 2);
+    const arrows = points.flatMap(([x, h, change], i) => {
+      if (Math.abs(change - 1) < 0.06 || i > reached + 1) return [];
+      const way = change > 1 ? 1 : -1;
+      return [-7, 0, 7].map((dx) => `M${x + dx - 3 * way} ${ROAD - h - 5}l${6 * way} 5l${-6 * way} 5`);
+    });
+    this.road.setAttribute('width', width);
+    this.road.replaceChildren(
+      add('path', { d: path(points), class: 'ahead' }),
+      ...(reached < 0 ? [] : [add('path', { d: path(driven), class: 'driven' })]),
+      add('path', { d: path(points), class: 'lane' }),
+      add('path', { d: arrows.join(''), class: 'arrows' }),
+      ...labels.map(([x, text]) => add('text', { x, y: 86 }, text)),
+    );
+  }
+
+  drawBar(el, bar, items) {
     const VF = Vex.Flow;
     const wrongCount = items.reduce((sum, i) => sum + Math.min(4, i.wrong.length), 0);
     const first = bar === 0 ? 24 : 0;
@@ -225,21 +275,6 @@ export class SongScore {
     voices[2].draw(ctx, tab);
     for (const part of [...beams, ...tuplets]) part.setContext(ctx).draw();
     this.places[bar] = items.map(({ step }, i) => [step.tick, (upper[i].getAbsoluteX() + 6) * SCALE]);
-    ctx.setFont('sans-serif', 11, 'bold');
-    if (pace.bpm) ctx.fillText(`♩ = ${pace.bpm}`, 5, HEIGHT - 5);
-    items.forEach(({ mark }, i) => mark !== undefined && ctx.fillText(mark ? '▲' : '▼', upper[i].getAbsoluteX(), HEIGHT - 5));
-    let drawing = false;
-    ctx.setLineWidth(1.6);
-    ctx.beginPath();
-    pace.curve.forEach((height, i) => {
-      if (height === null) return (drawing = false);
-      const at = [upper[i].getAbsoluteX() + 6, CURVE - height];
-      if (drawing) ctx.lineTo(...at);
-      else ctx.moveTo(i ? at[0] : 0, at[1]);
-      ctx.lineTo(i === items.length - 1 && items.length > 3 ? width : at[0], at[1]);
-      drawing = true;
-    });
-    ctx.stroke();
     for (const [note, mark] of marks) note.getSVGElement()?.classList.add(mark);
   }
 }
