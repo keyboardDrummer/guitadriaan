@@ -108,7 +108,7 @@ button.main.live { background: light-dark(#c92f22, #b3281c); border-color: trans
 
 [data-music='free'] .song-only, [data-music='song'] .free-only, body:not([data-song='etude']) .etude-only { display: none !important; }
 
-#song { display: flex; overflow-x: auto; position: relative; min-height: 424px; padding-bottom: 92px; }
+#song { display: flex; overflow-x: auto; position: relative; min-height: 394px; padding-bottom: 62px; }
 #song svg { display: block; pointer-events: none; }
 .clef { position: sticky; left: 0; z-index: 1; flex: none; background: var(--paper); }
 #song .line.other { background: var(--other); transition: transform 0.12s linear; }
@@ -134,13 +134,10 @@ button.main.live { background: light-dark(#c92f22, #b3281c); border-color: trans
 #pairs .both i { border-color: transparent; background: none; color: var(--paper); }
 #streak { grid-column: 2; font-size: 19px; transition: font-size 0.2s; }
 .hot #streak { font-size: 30px; line-height: 1.1; color: var(--right); }
-#song .road { position: absolute; left: 0; bottom: 0; height: 92px; }
-.road path { fill: none; }
-.road .ahead { stroke: var(--line); stroke-width: 24; }
-.road .driven { stroke: var(--surf); stroke-width: 24; }
-.road .lane { stroke: var(--paper); stroke-width: 2; stroke-dasharray: 9 9; }
-.road .arrows { stroke: var(--ink); stroke-width: 2.5; }
-.road text { fill: var(--ink); font-weight: 700; font-size: 16px; }
+#song .track { position: absolute; left: 0; bottom: 0; height: 62px; }
+.track path { fill: none; stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; }
+.track .dots { stroke-width: 5; opacity: 0.35; }
+.track text { fill: var(--ink); font-weight: 700; font-size: 16px; }
 #song .line { position: absolute; left: -1px; top: 40px; bottom: 26px; width: 3px; border-radius: 2px; background: var(--red); opacity: 0.7; pointer-events: none; }
 button.measure, button.measure:hover:not(:disabled) { flex: none; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; }
 button.measure:focus-visible { outline-offset: -3px; }
@@ -160,6 +157,8 @@ button.measure:focus-visible { outline-offset: -3px; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding-block: 18px; }
 .bar span { display: flex; flex-wrap: wrap; gap: 8px; }
 .bar .push { margin-left: auto; }
+#song-tempo { padding: 2px 10px; margin-left: -10px; border-radius: 8px; }
+#song-tempo.on { background: var(--red); color: var(--paper); }
 #tempo, #song-tempo { font-size: 22px; min-width: 5em; }
 #beats-row i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid; }
 #beats-row i.on { background: var(--red); border-color: var(--red); }

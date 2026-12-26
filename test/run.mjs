@@ -4,7 +4,7 @@ import { GuitarDetector } from '../js/detector.js';
 import { quantize, toBars, estimateTempo } from '../js/rhythm.js';
 import { fingering, chordName } from '../js/guitar.js';
 import { demoNotes, render } from '../js/synth.js';
-import { TempoTracker } from '../js/tempo.js';
+import { Metronome, TempoTracker } from '../js/tempo.js';
 import { Calibration, STRINGS } from '../js/calibrate.js';
 import { Duet, results } from '../js/duet.js';
 import { ETUDE, SCALE, Follower, performance, songBars } from '../js/song.js';
@@ -188,19 +188,37 @@ function track(tempo, count = 90, pause = null) {
   return tracker;
 }
 
-test('steady playing gets no tempo marks, even after a pause', () => {
+test('a steady tempo is measured, even after a pause', () => {
   for (const bpm of [50, 84, 120]) {
     const tracker = track(() => bpm, 90, 40);
     assert.ok(Math.abs(tracker.bpm - bpm) < bpm * 0.06, `${tracker.bpm}`);
-    assert.equal(tracker.marks.size, 0);
   }
 });
 
-test('speeding up and slowing down are marked where they happen', () => {
-  const marks = [...track((i) => (i < 30 ? 80 : i < 60 ? 100 : 80)).marks];
-  assert.ok(marks.some(([i, m]) => m.faster && i > 25 && i < 40), JSON.stringify(marks));
-  assert.ok(marks.some(([i, m]) => !m.faster && i > 55 && i < 70), JSON.stringify(marks));
-  assert.ok(marks.every(([i, m]) => m.faster === i < 50));
+test('the metronome keeps its tempo within a bar, and adjusts at the next one', () => {
+  const tracker = new TempoTracker();
+  const metronome = new Metronome(36);
+  const seen = [];
+  let time = 1;
+  for (let i = 0; i < 90; i++) {
+    tracker.hear(i * 4, time + (random() - 0.5) * 0.03, i);
+    metronome.follow(tracker);
+    (seen[Math.floor(i / 9)] ??= new Set()).add(metronome.bpm);
+    if (i > 9) assert.ok(Math.abs(metronome.timeOf(i * 4) - time) < 0.27, `note ${i}: ${metronome.timeOf(i * 4) - time}`);
+    time += 60 / (i < 45 ? 80 : 92) / 3;
+  }
+  assert.ok(seen.slice(1).every((bar) => bar.size === 1));
+  const bpm = seen.map((bar) => [...bar].at(-1));
+  assert.ok(bpm.slice(1, 6).every((b) => Math.abs(b - 80) < 3), bpm.join());
+  assert.ok(bpm.slice(6).every((b) => Math.abs(b - 92) < 4), bpm.join());
+  // After a hesitation the beats shift along with the player, at the same tempo.
+  time += 0.4;
+  const before = metronome.bpm;
+  tracker.hear(90 * 4 + 4, time + 0.2, 91);
+  tracker.hear(90 * 4 + 8, time + 0.42, 92);
+  metronome.follow(tracker);
+  assert.ok(Math.abs(metronome.timeOf(368) - time - 0.42) < 0.05);
+  assert.ok(Math.abs(metronome.bpm - before) < 4);
 });
 
 test('the tempo is known for each bar, without the hesitations', () => {
