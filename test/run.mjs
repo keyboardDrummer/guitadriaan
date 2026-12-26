@@ -252,6 +252,27 @@ test('at a steady tempo, a note that sounds too soon does not move the score', (
   assert.ok(f.at >= 8, `at ${f.at}`);
 });
 
+test('the metronome beats on without notes, and never twice for one beat', () => {
+  const tracker = new TempoTracker();
+  const metronome = new Metronome(36);
+  for (let i = 0; i < 12; i++) {
+    tracker.hear(i * 4, i * 0.24, i);
+    metronome.follow(tracker);
+  }
+  // A long silence.
+  const beats = [];
+  for (let time = 3, last = -Infinity; time < 12; time += 0.01) {
+    const beat = metronome.nextBeat(time, last);
+    if (metronome.timeOf(beat * 12) - time < 0.1) beats.push((last = metronome.timeOf(beat * 12)));
+  }
+  assert.ok(beats.length >= 12);
+  assert.ok(beats.slice(1).every((b, i) => Math.abs(b - beats[i] - 0.72) < 0.01));
+  // The beats move 0.2 seconds later just after one sounded: the same beat is not repeated.
+  const [last] = beats;
+  metronome.from.time += 0.2;
+  assert.ok(metronome.timeOf(metronome.nextBeat(last, last) * 12) - last > 0.6);
+});
+
 test('missed notes do not hold up a player who goes on at the same tempo', () => {
   const f = new Follower(ETUDE);
   const play = (i, midis = f.steps[i].midis) => f.hear({ midis, time: f.steps[i].tick * 0.06, perTick: 0.06 });

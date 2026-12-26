@@ -105,7 +105,7 @@ function flash() {
 function runLine(now, delay = 0) {
   if (!follower) return;
   const own = session;
-  let ticked = -1; // the last beat that sounded
+  let ticked = -Infinity; // when the last beat sounded
   const step = () => {
     if (session !== own || !follower) return songScore.hideLine();
     const next = follower.steps[follower.at];
@@ -114,18 +114,16 @@ function runLine(now, delay = 0) {
       songScore.moveLine(position);
       tellPosition(position);
     } else songScore.hideLine();
-    // Each beat comes when the metronome reaches it. When the player stops, it waits, like the line.
+    // Once the tempo is known the beats keep coming, whether or not notes are missed.
     if (settings.mode === 'auto' && next && metronome.bpm) {
-      const last = tempo.points.at(-1).tick;
-      if (ticked * 12 > last + 48) ticked = -1; // went back to an earlier bar
-      const beat = Math.max(ticked, Math.floor(last / 12)) + 1;
+      const beat = metronome.nextBeat(now() + delay - 0.03, ticked);
       const time = metronome.timeOf(beat * 12);
       const wait = time - now() - delay;
-      if (beat * 12 <= follower.steps.at(-1).tick && time <= tempo.until(next.tick) && wait > -0.03 && wait < 0.1) {
+      if (wait < 0.1) {
         const first = beat % song.beats === 0;
         if (settings.tick) soundClick(ctx.currentTime + Math.max(0, wait), first);
         setTimeout(flash, (wait + delay) * 1000);
-        ticked = beat;
+        ticked = time;
       }
     }
     requestAnimationFrame(step);
