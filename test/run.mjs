@@ -4,6 +4,7 @@ import { GuitarDetector } from '../js/detector.js';
 import { quantize, toBars, estimateTempo } from '../js/rhythm.js';
 import { fingering, chordName } from '../js/guitar.js';
 import { demoNotes, render } from '../js/synth.js';
+import { Calibration, STRINGS } from '../js/calibrate.js';
 import { ETUDE, Follower, performance, songBars } from '../js/song.js';
 
 let seed = 1;
@@ -11,12 +12,12 @@ const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
-function listen(audio, sampleRate) {
+function listen(audio, sampleRate, options) {
   const notes = [];
   const detector = new GuitarDetector(sampleRate, (e) => {
     if (e.type === 'note') notes.push({ ...e, end: null });
     if (e.type === 'end') notes.find((n) => n.id === e.id).end = e.time;
-  });
+  }, options);
   for (let i = 0; i < audio.length; i += 512) detector.push(audio.subarray(i, i + 512));
   detector.flush();
   return notes;
@@ -171,6 +172,71 @@ test('the study is followed by ear, wrong notes included', () => {
   assert.ok(f.done, `stopped at ${f.at}`);
   assert.ok(f.rightCount >= f.steps.length - 2, `${f.rightCount} right`);
   assert.deepEqual(f.state.flatMap((s, i) => (s.wrong.length ? [[i, s.wrong.map((w) => w.midis)]] : [])), [[13, [[65]]], [60, [[70]]]]);
+});
+
+// Goes through the setup: a quiet room, then each string twice.
+function setUp(play) {
+  const calibration = new Calibration();
+  const detector = new GuitarDetector(48000, (e) => calibration.hear(e), { sensitivity: 0.9 });
+  const feed = (audio) => {
+    for (let i = 0; i < audio.length; i += 1024) {
+      detector.push(audio.subarray(i, i + 1024));
+      const pitch = calibration.step ? detector.tuning() : null;
+      if (pitch !== null) calibration.tune(pitch);
+    }
+  };
+  feed(new Float32Array(48000 * 3.5).map(() => (random() - 0.5) * 0.001));
+  assert.ok(calibration.ready, 'quiet');
+  STRINGS.forEach((midi, i) => {
+    calibration.go(i + 1);
+    assert.ok(!calibration.ready);
+    feed(play([{ time: 0.3, duration: 1, midis: [midi] }, { time: 1.4, duration: 1, midis: [midi] }]));
+    assert.ok(calibration.ready, `string ${i + 1}`);
+  });
+  return calibration.profile();
+}
+
+test('setting up learns the level and tuning, and then ignores quieter sounds', () => {
+  // A guitar tuned 30 cents low is the same recording at a slower rate.
+  const play = (tune) => render(tune, 48000 * 2 ** (30 / 1200), random);
+  const profile = setUp(play);
+  assert.ok(Math.abs(profile.cents + 30) <= 4, `${profile.cents} cents`);
+  const tune = [52, 57, 55, 59, 64, 60].map((m, i) => ({ time: 0.8 + i * 0.8, duration: 0.75, midis: [m] }));
+  const low = play(tune);
+  assert.deepEqual(listen(low, 48000, profile).map((n) => n.midis[0]), tune.map((n) => n.midis[0]));
+  const faint = low.map((v) => v * 0.08);
+  assert.equal(listen(faint, 48000, { ...profile, sensitivity: 0.9 }).length, 0);
+  assert.equal(listen(faint, 48000, { cents: -30, sensitivity: 0.9 }).length, tune.length);
+});
+
+test('after setting up, a loud tone that does not fit a string is ignored', () => {
+  const { minLevel, ...profile } = setUp((tune) => render(tune, 48000, random));
+  // Like an alarm: a harsh beep between two notes.
+  const alarm = Float32Array.from({ length: 48000 * 2 }, (_, i) => (i < 24000 ? 0 : [1, 2, 3, 4, 5, 6, 7].reduce((sum, h) => sum + (0.2 / h) * Math.sin((2 * Math.PI * 899 * h * i) / 48000), 0)));
+  assert.equal(listen(alarm, 48000).length, 1);
+  assert.equal(listen(alarm, 48000, profile).length, 0);
+});
+
+test('setting up notices playing during the quiet step, and other strings', () => {
+  const calibration = new Calibration();
+  const frame = (time) => calibration.hear({ type: 'frame', time, level: 0.001 });
+  const note = (midi) => calibration.hear({ type: 'note', midis: [midi], velocity: 0.1, purity: 0.98, offset: 2, spread: 2 });
+  frame(0);
+  frame(3.1);
+  assert.ok(calibration.ready);
+  assert.equal(note(52), 'guitar');
+  assert.ok(!calibration.ready);
+  calibration.go(1);
+  note(45);
+  note(45);
+  assert.equal(calibration.tune(45), 500);
+  assert.ok(!calibration.ready);
+  note(40);
+  note(40);
+  assert.ok(!calibration.ready, 'still out of tune');
+  calibration.go(1);
+  assert.equal(calibration.tune(40.03), 3);
+  assert.ok(calibration.ready);
 });
 
 let failed = 0;

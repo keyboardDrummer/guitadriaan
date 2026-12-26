@@ -173,13 +173,70 @@ export function polyphonic(peaks, { maxNotes = 6, threshold = 0.2 } = {}) {
     .sort((a, b) => a - b);
 }
 
+// How much of what an attack added belongs to the harmonics of its notes, from 0 to 1.
+// Strings score high; knocks, coughs and other noise spread their energy everywhere.
+export function purity(after, before, binHz, midis, blurHz, tunings) {
+  const first = Math.floor(72 / binHz);
+  const last = Math.min(after.length, Math.floor(5000 / binHz));
+  let total = 0;
+  const inside = tunings.map((cents) => ({ roots: midis.map((m) => midiToFreq(m + cents / 100)), sum: 0 }));
+  for (let i = first; i < last; i++) {
+    const gain = Math.max(0, after[i] - before[i]) ** 2;
+    if (!gain) continue;
+    total += gain;
+    const freq = i * binHz;
+    const reach = Math.max(blurHz, freq * 0.012);
+    for (const tuning of inside) {
+      const near = tuning.roots.some((f0) => {
+        const h = Math.round(freq / f0);
+        return h >= 1 && Math.abs(freq - h * f0) < reach;
+      });
+      if (near) tuning.sum += gain;
+    }
+  }
+  return total ? Math.max(...inside.map((t) => t.sum)) / total : 0;
+}
+
+// How far the first partials of these notes lie from where a string would put them, in cents:
+// on average (the tuning) and around that average. Alarms, creaks and voices rarely fit a string.
+export function misfit(mag, binHz, midis) {
+  let weight = 0;
+  let sum = 0;
+  let squares = 0;
+  for (const midi of midis) {
+    for (let h = 1; h <= 5; h++) {
+      const freq = h * midiToFreq(midi) * Math.sqrt(1 + 0.00006 * h * h);
+      let top = Math.max(1, Math.floor((freq * 0.965) / binHz));
+      for (let i = top; i <= Math.min(mag.length - 2, (freq * 1.035) / binHz); i++) if (mag[i] > mag[top]) top = i;
+      const den = mag[top - 1] - 2 * mag[top] + mag[top + 1];
+      const shift = den < 0 ? (mag[top - 1] - mag[top + 1]) / (2 * den) : 0;
+      const cents = 1200 * Math.log2(((top + shift) * binHz) / freq);
+      const energy = mag[top] ** 2;
+      weight += energy;
+      sum += energy * cents;
+      squares += energy * cents * cents;
+    }
+  }
+  if (!weight) return { offset: 0, spread: 0 };
+  const offset = sum / weight;
+  return { offset, spread: Math.sqrt(Math.max(0, squares / weight - offset * offset)) };
+}
+
 export class GuitarDetector {
   // onEvent receives { type: 'note', id, time, midis, velocity }, { type: 'end', id, time }
   // and { type: 'frame', time, level, midi, cents }.
-  constructor(sampleRate, onEvent, { sensitivity = 0.5 } = {}) {
+  constructor(sampleRate, onEvent, { sensitivity = 0.5, minLevel = 0, minPurity = 0.6, maxMisfit = Infinity, cents = null } = {}) {
     this.sr = sampleRate;
     this.onEvent = onEvent;
     this.sensitivity = sensitivity;
+    this.minLevel = minLevel;
+    this.minPurity = minPurity;
+    this.maxMisfit = maxMisfit;
+    // A guitar tuned slightly high or low is heard as if it were recorded at another speed.
+    this.cents = cents ?? 0;
+    // While the tuning is unknown, allow for a few when judging whether a sound is a string.
+    this.tunings = cents === null ? [-40, -20, 0, 20, 40] : [0];
+    this.pitchRate = sampleRate / 2 ** (this.cents / 1200);
     this.hop = 512;
     this.size = 1 << 16;
     this.buf = new Float32Array(this.size * 2); // written twice so any window is contiguous
@@ -251,7 +308,7 @@ export class GuitarDetector {
     }
     this.trackLegato(now, midi, cents);
     this.trackEnd(now, level);
-    this.onEvent({ type: 'frame', time: now / sr, level, midi, cents });
+    this.onEvent({ type: 'frame', time: now / sr, level, midi, cents: cents + this.cents });
   }
 
   pitch(now) {
@@ -260,7 +317,18 @@ export class GuitarDetector {
     const x = new Float32Array(len);
     const s = this.at(now - len * 2);
     for (let i = 0; i < len; i++) x[i] = (this.buf[s + 2 * i] + this.buf[s + 2 * i + 1]) / 2;
-    return yin(x, 0, len, this.sr / 2);
+    return yin(x, 0, len, this.pitchRate / 2);
+  }
+
+  // A slower, more exact pitch for tuning a string, also well below the lowest note. Null if unclear.
+  tuning() {
+    const len = 2400;
+    if (this.total < len * 2 || !(this.levels.at(-1) > this.gate * 0.6)) return null;
+    const x = new Float32Array(len);
+    const s = this.at(this.total - len * 2);
+    for (let i = 0; i < len; i++) x[i] = (this.buf[s + 2 * i] + this.buf[s + 2 * i + 1]) / 2;
+    const { freq, clarity } = yin(x, 0, len, this.sr / 2, 55, 700);
+    return clarity > 0.9 ? freqToMidi(freq) : null;
   }
 
   detectOnset(now, level) {
@@ -319,7 +387,7 @@ export class GuitarDetector {
     const after = this.chordFFT.magnitudes(this.buf, this.at(from), len);
     const start = Math.max(0, sample - Math.round(0.012 * sr) - len);
     const before = this.chordFFT.magnitudes(this.buf, this.at(start), len);
-    const binHz = sr / this.chordFFT.n;
+    const binHz = this.pitchRate / this.chordFFT.n;
     const midis = this.identify(from, len, after, before, binHz);
     if (!midis.length) return;
     // A second opinion for callers that know what to expect: only what this attack added. It finds
@@ -332,9 +400,14 @@ export class GuitarDetector {
     };
 
     let peak = 0;
-    for (const l of this.levels) peak = Math.max(peak, l);
+    for (const l of this.levels.slice(-Math.ceil((this.total - sample) / this.hop) - 1)) peak = Math.max(peak, l);
+    // Sounds that are too soft or not string-like are not the guitar; what was ringing rings on.
+    // A shorter recording gives blurrier harmonics.
+    const pure = purity(after, before, binHz, midis, (1.6 * sr) / len, this.tunings);
+    const { offset, spread } = misfit(after, binHz, midis);
+    if (peak < this.minLevel || pure < this.minPurity || Math.hypot(offset, spread) > this.maxMisfit) return;
     if (this.current) this.end(sample);
-    this.emit(sample, midis, peak, { added, gainedAt });
+    this.emit(sample, midis, peak, { added, gainedAt, purity: pure, offset, spread });
   }
 
   identify(from, len, after, before, binHz) {
@@ -402,7 +475,7 @@ export class GuitarDetector {
     // Octave jumps are nearly always the estimator changing its mind about a decaying string.
     if (Math.abs(midi - c.midis[0]) % 12 === 0 || Math.abs(midi - c.midis[0]) > 7) return;
     if (!this.bend || this.bend.midi !== midi) this.bend = { midi, count: 0, sample: now - 1200 };
-    if (++this.bend.count * this.hop < 0.06 * this.sr) return;
+    if (++this.bend.count * this.hop < 0.06 * this.sr || this.levels.at(-1) < this.minLevel * 0.5) return;
     const { sample } = this.bend;
     this.bend = null;
     this.end(sample);

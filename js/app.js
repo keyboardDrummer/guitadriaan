@@ -1,6 +1,7 @@
 import { GuitarDetector } from './detector.js';
 import { quantize, toBars } from './rhythm.js';
 import { chordName, octave, pitchClass } from './guitar.js';
+import { Setup } from './setup.js';
 import { Score } from './score.js';
 import { demoNotes, render } from './synth.js';
 import { ETUDE, Follower, performance as perform } from './song.js';
@@ -15,6 +16,21 @@ try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem('guitadriaan') ?? '{}') };
 } catch {
   // Storage can be blocked or damaged; the defaults work fine.
+}
+
+// What each microphone was found to pick up from this guitar, by device.
+let profiles = {};
+try {
+  profiles = JSON.parse(localStorage.getItem('guitadriaan-microphones') ?? '{}') ?? {};
+} catch {
+  // Then the player is simply asked to set up again.
+}
+function saveProfiles() {
+  try {
+    localStorage.setItem('guitadriaan-microphones', JSON.stringify(profiles));
+  } catch {
+    // It still works for this visit.
+  }
 }
 
 let notes = []; // { id, time, end, midis }, times in seconds on the audio clock
@@ -117,7 +133,16 @@ function showFrame({ level, midi, cents }) {
   $('cents').textContent = Math.abs(cents) <= 5 ? 'In tune' : `${Math.abs(cents)} cents ${cents < 0 ? 'flat' : 'sharp'}`;
 }
 
-function makeDetector(sampleRate, startTime, delay) {
+// Detector settings for a microphone profile. The slider lets softer or only louder notes through.
+function listening(profile) {
+  const minLevel = (profile?.minLevel ?? 0) * 10 ** ((50 - settings.sensitivity) / 80);
+  // A faint microphone needs a lower basic threshold than usual.
+  const faint = minLevel ? Math.log10(0.012 / (0.7 * minLevel)) / 1.6 : 0;
+  const sensitivity = profile ? Math.max(0.5, faint) : settings.sensitivity / 100;
+  return { ...(profile && { minPurity: profile.minPurity, maxMisfit: profile.maxMisfit, cents: profile.cents }), minLevel, sensitivity };
+}
+
+function makeDetector(sampleRate, startTime, delay, options) {
   return new GuitarDetector(
     sampleRate,
     (e) => {
@@ -136,7 +161,7 @@ function makeDetector(sampleRate, startTime, delay) {
       }
       redraw();
     },
-    { sensitivity: settings.sensitivity / 100 },
+    options,
   );
 }
 
@@ -184,7 +209,7 @@ function micProblem(error) {
   return `The microphone could not be started (${error?.message ?? 'not supported by this browser'}).`;
 }
 
-async function listen() {
+async function listen({ setUp = false } = {}) {
   starting = true;
   updateButtons();
   let stream;
@@ -207,23 +232,51 @@ async function listen() {
   listDevices(stream);
 
   const click = settings.mode === 'click';
-  begin('mic', click ? 'Counting in one bar…' : follower ? 'Listening. The score waits for you and moves on with each right note.' : 'Listening. Play something.');
   const track = stream.getAudioTracks()[0];
+  const device = track.getSettings().deviceId ?? 'default';
+  let profile = profiles[device];
+  let setup = null;
+  let stopClick = null;
+  const ready = click ? 'Counting in one bar…' : follower ? 'Listening. The score waits for you and moves on with each right note.' : 'Listening. Play something.';
+  begin('mic', ready);
   const delay = click ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) + (track.getSettings().latency || 0) : 0;
   const source = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'capture', { numberOfOutputs: 0 });
   let detector = null;
+  let samples = 0;
+  const own = session;
   node.port.onmessage = ({ data }) => {
     if (session !== own) return;
-    detector ??= makeDetector(ctx.sampleRate, data.start, delay);
-    detector.sensitivity = settings.sensitivity / 100;
+    const start = data.start + samples / ctx.sampleRate;
+    samples += data.block.length;
+    if (setup) return setup.push(data.block);
+    detector ??= makeDetector(ctx.sampleRate, start, delay, listening(profile));
+    const { minLevel, sensitivity } = listening(profile);
+    Object.assign(detector, { minLevel, sensitivity });
     detector.push(data.block);
   };
   source.connect(node);
-  const stopClick = click ? startClick() : null;
+  // A profile from before the setup had steps lacks some of what is needed.
+  if (setUp || !profile?.maxMisfit) {
+    if (!profile?.maxMisfit) profile = undefined;
+    const before = settings.sensitivity;
+    update({ sensitivity: 50 });
+    setup = new Setup(ctx.sampleRate, {
+      listening,
+      done(found) {
+        setup = null;
+        if (found) {
+          profile = profiles[device] = found;
+          saveProfiles();
+        } else update({ sensitivity: before });
+        if (click) stopClick = startClick();
+        $('listen').focus();
+      },
+    });
+  } else if (click) stopClick = startClick();
   track.onended = () => session === own && finish('The microphone was disconnected.');
-  const own = session;
   own.stop = () => {
+    setup?.close();
     detector?.flush();
     node.port.onmessage = null;
     source.disconnect();
@@ -316,7 +369,7 @@ async function demo() {
   if (!follower) update({ mode: 'auto', beats: 4, grid: 'sixteenth' });
   begin('demo', follower ? 'A synthesised guitar plays the study, with two wrong notes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
   const samples = render(follower ? perform(ETUDE, { slips: { 13: 65, 60: 70 } }) : demoNotes(), ctx.sampleRate);
-  const detector = makeDetector(ctx.sampleRate, 0, 0);
+  const detector = makeDetector(ctx.sampleRate, 0, 0, {});
   const player = playSamples(samples, () => session === own && finish('That was the demo. Now try your own guitar.'));
   const own = session;
   let sent = 0;
@@ -382,6 +435,7 @@ function showSettings() {
   for (const key of ['music', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity']) {
     if (document.activeElement !== $(key) || $(key).type !== 'number') $(key).value = settings[key];
   }
+  $('setup-sensitivity').value = settings.sensitivity;
   $('click').checked = settings.click;
   document.body.dataset.mode = settings.mode;
   $('beats-row').replaceChildren(...Array.from({ length: beatsPerBar() }, () => document.createElement('i')));
@@ -391,9 +445,13 @@ const toggle = (kind, start) => () => {
   if (session?.kind === kind) finish(kind === 'mic' && !notes.length ? 'Nothing was picked up. Try raising the sensitivity.' : '');
   else if (!session && !starting) Promise.resolve(start()).catch((e) => finish(`Audio could not be started (${e.message}).`));
 };
-$('listen').onclick = toggle('mic', listen);
+$('listen').onclick = toggle('mic', () => listen());
 $('demo').onclick = toggle('demo', demo);
 $('play').onclick = toggle('play', playBack);
+$('recalibrate').onclick = () => {
+  if (session?.kind === 'mic') finish();
+  if (!session && !starting) listen({ setUp: true }).catch((e) => finish(`Audio could not be started (${e.message}).`));
+};
 $('clear').onclick = () => {
   if (session?.kind === 'play') finish();
   notes = [];
@@ -453,7 +511,7 @@ $('mode').addEventListener('change', (e) => {
 $('beats').addEventListener('change', (e) => update({ beats: +e.target.value }));
 $('grid').onchange = (e) => update({ grid: e.target.value });
 $('names').onchange = (e) => update({ names: e.target.value });
-$('sensitivity').oninput = (e) => update({ sensitivity: +e.target.value });
+for (const id of ['sensitivity', 'setup-sensitivity']) $(id).oninput = (e) => update({ sensitivity: +e.target.value });
 $('click').onchange = (e) => update({ click: e.target.checked });
 $('device').onchange = () => session?.kind === 'mic' && finish('Microphone changed. Start listening again.');
 
