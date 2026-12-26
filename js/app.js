@@ -5,7 +5,7 @@ import { Setup } from './setup.js';
 import { Score } from './score.js';
 import { demoNotes, render } from './synth.js';
 import { ETUDE, Follower, performance as perform } from './song.js';
-import { TempoTracker } from './tempo.js';
+import { Metronome, TempoTracker } from './tempo.js';
 import { SongScore } from './songscore.js';
 
 const $ = (id) => document.getElementById(id);
@@ -45,10 +45,15 @@ let written = { bpm: null, notes: [] };
 // Playing along with a piece, or free playing when null.
 let follower = null;
 const tempo = new TempoTracker();
+const metronome = new Metronome(ETUDE.beats * 12);
+function resetTempo() {
+  tempo.reset();
+  metronome.reset();
+}
 const songScore = new SongScore($('song'), (bar) => {
   if (session?.kind === 'demo') return;
   follower.restart(follower.steps.findIndex((s) => s.bar === bar));
-  tempo.reset();
+  resetTempo();
   showProgress(false);
 });
 const beatsPerBar = () => (follower ? ETUDE.beats : settings.beats);
@@ -77,12 +82,18 @@ function redraw() {
 }
 
 function showProgress(smooth = true) {
-  songScore.update(smooth, tempo);
+  songScore.update(smooth, tempo, metronome);
   const { rightCount, wrongCount, steps, done, at } = follower;
   const wrong = `${wrongCount} wrong ${wrongCount === 1 ? 'note' : 'notes'}`;
   $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${wrong}`;
-  $('song-tempo').textContent = `♩ = ${tempo.bpm ? Math.round(tempo.bpm) : '–'}`;
+  $('song-tempo').textContent = `♩ = ${settings.mode === 'click' ? settings.bpm : metronome.bpm ? Math.round(metronome.bpm) : '–'}`;
   updateButtons();
+}
+
+// Lights up the tempo on a beat.
+function flash() {
+  $('song-tempo').classList.add('on');
+  setTimeout(() => $('song-tempo').classList.remove('on'), 130);
 }
 
 // Keeps the line moving at the player's tempo. `now` gives the time on the clock of the notes,
@@ -95,15 +106,17 @@ function runLine(now, delay = 0) {
     if (session !== own || !follower) return songScore.hideLine();
     const next = follower.steps[follower.at];
     if (next) songScore.moveLine(tempo.position(now(), next.tick));
-    // Each beat ticks when the player should reach it. After that it waits for them, like the line.
-    if (settings.tick && settings.mode === 'auto' && next && tempo.points.length > 3) {
+    // Each beat comes when the metronome reaches it. When the player stops, it waits, like the line.
+    if (settings.mode === 'auto' && next && metronome.bpm) {
       const last = tempo.points.at(-1).tick;
-      if (ticked * 12 > last + 12) ticked = -1; // went back to an earlier bar
+      if (ticked * 12 > last + 48) ticked = -1; // went back to an earlier bar
       const beat = Math.max(ticked, Math.floor(last / 12)) + 1;
-      const wait = tempo.timeOf(beat * 12) - now() - delay;
-      const time = tempo.timeOf(beat * 12);
+      const time = metronome.timeOf(beat * 12);
+      const wait = time - now() - delay;
       if (beat * 12 <= follower.steps.at(-1).tick && time <= tempo.until(next.tick) && wait > -0.03 && wait < 0.1) {
-        soundClick(ctx.currentTime + Math.max(0, wait), beat % ETUDE.beats === 0);
+        const first = beat % ETUDE.beats === 0;
+        if (settings.tick) soundClick(ctx.currentTime + Math.max(0, wait), first);
+        setTimeout(flash, wait * 1000);
         ticked = beat;
       }
     }
@@ -113,7 +126,7 @@ function runLine(now, delay = 0) {
 }
 
 function openMusic() {
-  tempo.reset();
+  resetTempo();
   follower = settings.music === 'etude' ? new Follower(ETUDE, settings) : null;
   document.body.dataset.music = settings.music;
   showSettings();
@@ -185,7 +198,10 @@ function makeDetector(sampleRate, startTime, delay, options) {
         showNow(e.midis);
         if (follower) {
           tempo.stir(time);
-          if (follower.hear({ ...e, time, perTick: tempo.steady }) === 'right') tempo.hear(follower.steps[follower.at - 1].tick, time, follower.at - 1);
+          if (follower.hear({ ...e, time, perTick: tempo.steady }) === 'right') {
+            tempo.hear(follower.steps[follower.at - 1].tick, time, follower.at - 1);
+            metronome.follow(tempo);
+          }
           showProgress();
         }
       } else {
@@ -217,7 +233,7 @@ function begin(kind, message) {
     // Carry on where the player left off, unless that was the end.
     if (follower.done || kind === 'demo') {
       follower.restart();
-      tempo.reset();
+      resetTempo();
     }
     showProgress(false);
   }
@@ -373,6 +389,7 @@ function startClick() {
   const paint = () => {
     while (queue.length && queue[0].time <= ctx.currentTime) {
       const now = queue.shift();
+      flash();
       [...$('beats-row').children].forEach((el, i) => el.classList.toggle('on', i === now.beat));
       if (now.bar === 1 && now.beat === 0) say('Listening. Play along with the beat.');
     }
@@ -503,7 +520,7 @@ $('clear').onclick = () => {
 };
 $('restart').onclick = () => {
   follower.restart();
-  tempo.reset();
+  resetTempo();
   showProgress();
 };
 const changeMusic = (change) => {

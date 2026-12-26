@@ -1,7 +1,6 @@
 // Follows the tempo of someone playing a known piece. Positions are in ticks, 12 to a quarter note.
 
 const WINDOW = 7; // notes used to measure the tempo, a little over two beats of triplets
-const CHANGE = 0.08; // a smaller difference in tempo is ordinary human timing
 
 export class TempoTracker {
   constructor() {
@@ -11,13 +10,9 @@ export class TempoTracker {
   reset() {
     this.points = [];
     this.perTick = null; // seconds
-    this.reference = null; // the tempo the last mark was compared with
-    this.marks = new Map(); // step index -> { faster, bpm }
     this.odd = 0;
     this.stirred = -Infinity;
-    this.changed = 0;
     this.gaps = new Map(); // tick -> { ticks, seconds } since the note before, hesitations left out
-    this.base = null; // the first tempo measured, for drawing the others against
   }
 
   // Seconds per tick, as far as the next note can be expected at that pace.
@@ -75,8 +70,6 @@ export class TempoTracker {
     if (this.points.length > WINDOW) this.points.shift();
     if (this.points.length < 4) return;
     this.perTick = this.slope();
-    this.base ??= this.bpm;
-    if (this.points.length === WINDOW) this.compare();
   }
 
   // Least squares fit of time against position.
@@ -91,17 +84,6 @@ export class TempoTracker {
       down += (p.tick - tick) ** 2;
     }
     return up / down;
-  }
-
-  compare() {
-    this.reference ??= this.perTick;
-    const speed = this.reference / this.perTick;
-    this.changed = Math.abs(Math.log(speed)) > Math.log(1 + CHANGE) ? this.changed + 1 : 0;
-    if (this.changed < 4) return;
-    // By now most of the notes measured are in the new tempo; it began near the first of them.
-    this.marks.set(this.points[1].index, { faster: speed > 1, bpm: Math.round(this.bpm) });
-    this.reference = this.perTick;
-    this.changed = 0;
   }
 
   // Something was heard, right or not, so the player is still playing.
@@ -125,5 +107,51 @@ export class TempoTracker {
     // When the player really has stopped, the line goes back to wait at the next note.
     if (!last || !this.perTick || next <= last.tick || time > this.until(next)) return next;
     return last.tick + (time - last.time) / this.perTick;
+  }
+}
+
+// A metronome that goes along with the player but stays steady: its tempo only changes at each new bar.
+export class Metronome {
+  constructor(barTicks) {
+    this.barTicks = barTicks;
+    this.reset();
+  }
+
+  reset() {
+    this.perTick = null; // seconds
+    this.bar = null;
+    this.tempos = new Map(); // bar -> beats per minute
+    this.from = null; // { tick, time } from which the beats are counted
+  }
+
+  get bpm() {
+    return this.perTick ? 60 / this.perTick / 12 : null;
+  }
+
+  // When a position in the piece comes by, in seconds.
+  timeOf(tick) {
+    return this.perTick ? this.from.time + (tick - this.from.tick) * this.perTick : null;
+  }
+
+  // To be told after every right note.
+  follow(tracker) {
+    const last = tracker.points.at(-1);
+    if (!last || !tracker.steady) return;
+    const bar = Math.floor(last.tick / this.barTicks);
+    // A hesitation moves the beats, but not the tempo.
+    const lost = this.perTick && Math.abs(last.time - this.timeOf(last.tick)) > 4 * this.perTick;
+    if (bar === this.bar && !lost) return;
+    if (bar !== this.bar) {
+      if (!this.perTick && tracker.points.length < 4) return;
+      const start = bar * this.barTicks;
+      const bpm = tracker.between(start - this.barTicks, start, this.barTicks * 0.6);
+      this.perTick = bpm ? 5 / bpm : tracker.steady;
+      this.bar = bar;
+      this.tempos.set(bar, this.bpm);
+    }
+    // The beat lies in the middle of the recent notes, not on the last one.
+    const { points } = tracker;
+    const off = points.reduce((sum, p) => sum + p.time - last.time + (last.tick - p.tick) * tracker.steady, 0) / points.length;
+    this.from = { tick: last.tick, time: last.time + off };
   }
 }

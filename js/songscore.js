@@ -4,7 +4,8 @@ import { fingering } from './guitar.js';
 import { SHARP_KEYS } from './score.js';
 
 const HEIGHT = 276;
-const ROAD = 40; // height of the middle of the tempo road, in its own drawing
+const LEVELS = [0.04, 0.09, 0.16]; // one, two or three arrows; less is ordinary human timing
+const PACE = 16; // height of the arrows in their own drawing
 const SVG = 'http://www.w3.org/2000/svg';
 const TOP = 40;
 const TAB_TOP = 152;
@@ -56,10 +57,10 @@ export class SongScore {
     this.line.className = 'line';
     this.line.hidden = true;
     this.x = null;
-    this.road = document.createElementNS(SVG, 'svg');
-    this.road.setAttribute('class', 'road');
-    this.road.setAttribute('aria-hidden', 'true');
-    this.root.append(this.road, this.line);
+    this.track = document.createElementNS(SVG, 'svg');
+    this.track.setAttribute('class', 'track');
+    this.track.setAttribute('aria-hidden', 'true');
+    this.root.append(this.track, this.line);
     this.update(false);
   }
 
@@ -113,7 +114,7 @@ export class SongScore {
     this.x = null;
   }
 
-  update(smooth = true, tempo = null) {
+  update(smooth = true, tempo = null, metronome = null) {
     const { steps, state, at, done } = this.follower;
     const visits = this.visits();
     this.bars.forEach((el, bar) => {
@@ -126,7 +127,7 @@ export class SongScore {
       this.drawn[bar] = signature;
       this.drawBar(el, bar, items);
     });
-    this.drawRoad(visits, tempo);
+    this.drawTrack(visits, tempo, metronome);
     // While the line is moving, the score follows that instead.
     if (!this.line.hidden && !calm()) return;
     const target = done ? this.bars.at(-1) : this.root.querySelector('.next');
@@ -136,59 +137,44 @@ export class SongScore {
     this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm() ? 'smooth' : 'instant' });
   }
 
-  // The tempo as a road under the whole piece: up is faster, down is slower.
-  drawRoad(visits, tempo) {
+  // Under each played note: a dot when at the metronome's tempo, arrows when faster or slower.
+  // Below that, the tempo of each bar.
+  drawTrack(visits, tempo, metronome) {
     const length = this.song.beats * 12;
     const { steps, at: next } = this.follower;
     const now = steps[next - 1]?.tick ?? -1;
-    const points = []; // [x, height, tempo a beat later compared with a beat earlier, driven]
+    const arrows = [];
+    const dots = [];
     const labels = [];
-    let height = 0;
     this.bars.forEach((el, bar) => {
       const from = visits[bar] * length;
       const bpm = tempo?.between(from, from + length, length * 0.6);
       if (bpm) labels.push([el.offsetLeft + 6, `♩ = ${Math.round(bpm)}`]);
-      for (const [tick, x] of this.places[bar]) {
-        const at = from + tick;
-        const near = tempo?.between(at - 12, at + 12, 16);
-        // Without a measurement here the road just goes on.
-        if (near) height = Math.max(-16, Math.min(16, 55 * Math.log2(near / tempo.base)));
-        const before = tempo?.between(at - 24, at, 16);
-        const after = tempo?.between(at, at + 24, 16);
-        points.push([el.offsetLeft + x, height, before && after ? after / before : 1, at <= now]);
+      const steady = metronome?.tempos.get(visits[bar]);
+      for (const [tick, inBar] of this.places[bar]) {
+        const x = el.offsetLeft + inBar;
+        if (from + tick > now) continue;
+        // The tempo from a beat before this note to a beat after it.
+        const near = steady && tempo.between(from + tick - 12, from + tick + 12, 12);
+        const change = near ? near / steady - 1 : 0;
+        const count = LEVELS.filter((level) => Math.abs(change) > level).length;
+        if (!count) dots.push(`M${x} ${PACE}h0`);
+        const way = Math.sign(change);
+        for (let i = 0; i < count; i++) arrows.push(`M${x + (i - (count - 1) / 2) * 7 - 3 * way} ${PACE - 6}l${6 * way} 6l${-6 * way} 6`);
       }
     });
     const last = this.bars.at(-1);
-    const width = last.offsetLeft + last.offsetWidth;
-    const reached = points.findLastIndex((p) => p[3]);
-    points.unshift([this.bars[0].offsetLeft, points[0][1], 1, false]);
-    points.push([width, height, 1, false]);
-    // Curves with level ends, so that the road has no corners.
-    const path = (list) => list.map(([x, h], i) => {
-      const y = ROAD - h;
-      if (!i) return `M${x} ${y}`;
-      const middle = (list[i - 1][0] + x) / 2;
-      return `C${middle} ${ROAD - list[i - 1][1]} ${middle} ${y} ${x} ${y}`;
-    }).join('');
     const add = (tag, attributes, text = '') => {
       const el = document.createElementNS(SVG, tag);
       for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
       el.textContent = text;
       return el;
     };
-    const driven = points.slice(0, reached + 2);
-    const arrows = points.flatMap(([x, h, change], i) => {
-      if (Math.abs(change - 1) < 0.06 || i > reached + 1) return [];
-      const way = change > 1 ? 1 : -1;
-      return [-7, 0, 7].map((dx) => `M${x + dx - 3 * way} ${ROAD - h - 5}l${6 * way} 5l${-6 * way} 5`);
-    });
-    this.road.setAttribute('width', width);
-    this.road.replaceChildren(
-      add('path', { d: path(points), class: 'ahead' }),
-      ...(reached < 0 ? [] : [add('path', { d: path(driven), class: 'driven' })]),
-      add('path', { d: path(points), class: 'lane' }),
+    this.track.setAttribute('width', last.offsetLeft + last.offsetWidth);
+    this.track.replaceChildren(
+      add('path', { d: dots.join(''), class: 'dots' }),
       add('path', { d: arrows.join(''), class: 'arrows' }),
-      ...labels.map(([x, text]) => add('text', { x, y: 86 }, text)),
+      ...labels.map(([x, text]) => add('text', { x, y: 52 }, text)),
     );
   }
 

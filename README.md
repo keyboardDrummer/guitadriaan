@@ -5,7 +5,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 **Open it: https://keyboarddrummer.github.io/guitadriaan/**
 
 - Single notes, ringing arpeggios, chords, hammer-ons and slides
-- Play along with Tárrega's Study in E minor: the score waits for you, slides along with your tempo, marks wrong notes, and draws your tempo as a road that rises and falls
+- Play along with Tárrega's Study in E minor: the score waits for you, slides along with your tempo, marks wrong notes, and shows where you speed up or slow down
 - Follows your own tempo, or records against a metronome
 - Big note display and tuner
 - Plays the written score back to you
@@ -17,7 +17,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 - If soft notes are missed, raise the sensitivity.
 - If the tempo comes out twice too fast or slow, use the ½× and 2× buttons.
 - Choose "Eighth triplets" for triplet or shuffle rhythms.
-- When playing along, "Tick on every beat" adds a metronome that follows your own tempo. It starts after a few notes and waits when you stop.
+- When playing along, "Tick on every beat" adds a metronome that adjusts to your own tempo at each bar. It starts after a few notes and waits when you stop.
 - If you miss a note, just play on: the score joins you again where you are.
 - Use headphones when the tick or the metronome click is on.
 
