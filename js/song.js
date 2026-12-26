@@ -89,11 +89,38 @@ export class Follower {
 
   restart(at = 0) {
     this.at = at;
+    this.last = at - 1; // the step of the last right note
+    this.loop = null; // the visit that is being repeated
     this.state = this.steps.map(() => ({ played: false, wrong: [] }));
     this.recent = []; // what was heard since the last right note
     this.heardCount = 0;
     this.held = null; // the first note that came too soon to be sure of
     this.lastTime = -Infinity;
+  }
+
+  // Everything there is to know about how far the player is, to come back to with load().
+  save() {
+    const { at, last, loop, recent, heardCount, held, lastTime } = this;
+    return { at, last, loop, recent: [...recent], heardCount, held, lastTime, state: this.state.map((s) => ({ ...s, wrong: [...s.wrong] })) };
+  }
+
+  load(saved) {
+    Object.assign(this, saved);
+  }
+
+  // Goes to the start of a bar, by its place in the playing order. What was played before it stays.
+  goTo(visit) {
+    const at = this.steps.findIndex((s) => s.visit === visit);
+    if (at < 0) return;
+    this.at = at;
+    this.last = at - 1;
+    this.recent = [];
+    this.held = null;
+    for (let i = at; i < this.state.length; i++) this.state[i] = { played: false, wrong: [] };
+  }
+
+  get visit() {
+    return this.steps[Math.min(this.at, this.steps.length - 1)].visit;
   }
 
   get done() {
@@ -240,9 +267,14 @@ export class Follower {
   accept(index, time) {
     this.state[index].played = true;
     this.at = index + 1;
+    this.last = index;
     this.recent = [];
     this.held = null;
     this.lastTime = time;
+    if (this.loop !== null && this.steps[this.at]?.visit !== this.loop) {
+      this.goTo(this.loop);
+      this.last = index;
+    }
     return 'right';
   }
 }

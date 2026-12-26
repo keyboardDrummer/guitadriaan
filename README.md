@@ -9,11 +9,28 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 - Play level 1 together with someone else over the internet: notes light up when you both get them right (prototype)
 - Follows your own tempo, or records against a metronome
 - Big note display and tuner
+- Commands from the guitar: pause, go back or repeat a bar without putting it down
 - Plays the written score back to you
 - All sound is analysed in the browser and never sent anywhere
 
+## Commands
+
+While playing along, pluck the same open string three times in a row, about two or three times a second:
+
+| Open string | Command |
+| --- | --- |
+| E (low or high) | Pause, or continue |
+| A | Back a bar |
+| D | Repeat this bar, or stop repeating |
+| G | Start again |
+| B | Tick on or off |
+
+The plucks do not count as wrong notes. Let other strings fall silent first: over ringing strings a command is sometimes missed.
+In a two-player game only E, G and B work. The commands are also buttons above the score.
+
 ## Tips
 
+- Listening starts when you open the page. The microphone button at the top turns it off and on.
 - The first time, a setup in seven steps listens to the quiet room and then to each open string, with a tuner. You press Next yourself, and at the end you play a few notes to check that they are heard correctly. After that the app ignores softer sounds and sounds that do not fit a guitar string. Choose "Set up microphone again" after moving or changing guitars.
 - If soft notes are missed, raise the sensitivity.
 - If the tempo comes out twice too fast or slow, use the ½× and 2× buttons.
@@ -45,6 +62,7 @@ your place in the score are sent, not sound. You don't hear each other yet.
 | `js/detector.js` | Finds attacks by spectral flux, then pitch by YIN for single notes and a sparse harmonic fit for chords |
 | `js/tempo.js` | Follows the player's tempo through a known piece |
 | `js/song.js`, `js/songscore.js` | The study, following the player through it, and its sliding score |
+| `js/commands.js` | Recognises commands played on the guitar |
 | `js/calibrate.js`, `js/setup.js` | Learns the room and the guitar's level, sound and tuning, and the setup screens |
 | `js/duet.js`, `js/net.js` | The two-player game, and the connection between the players |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |

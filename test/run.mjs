@@ -8,6 +8,7 @@ import { Metronome, TempoTracker } from '../js/tempo.js';
 import { Calibration, STRINGS } from '../js/calibrate.js';
 import { Duet, results } from '../js/duet.js';
 import { ETUDE, SCALE, Follower, performance, songBars } from '../js/song.js';
+import { COMMANDS, Commands } from '../js/commands.js';
 
 let seed = 1;
 const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -411,6 +412,60 @@ test('nonsense from the other player is ignored', () => {
   }
   duet.receive({ type: 'state', round: 0, results: [null, 'beat'], position: 'far' });
   assert.equal(duet.tick, null);
+});
+
+const plucks = (midis, gap = 0.4, extra = {}) => midis.map((m, i) => ({ midis: [m].flat(), time: 1 + i * gap, ...extra }));
+const given = (events) => {
+  const commands = new Commands();
+  return events.map((e) => commands.hear(e)).filter(Boolean);
+};
+
+test('three plucks of an open string are a command', () => {
+  assert.deepEqual(COMMANDS.map((c) => given(plucks([c.midis[0], c.midis[0], c.midis[0]]))[0]), COMMANDS.map((c) => c.id));
+  assert.deepEqual(given(plucks([45, 45])), []);
+  assert.deepEqual(given(plucks([45, 45, 50])), []);
+  assert.deepEqual(given(plucks([45, 45, 45], 1.5)), [], 'too slow');
+  assert.deepEqual(given(plucks([45, 45, 45], 0.05)), [], 'one pluck heard more than once');
+  assert.deepEqual(given(plucks([47, 47, 47])), [], 'not an open string');
+  assert.deepEqual(given(plucks([[45, 52], [45, 52], [45, 52]])), [], 'a chord');
+  assert.deepEqual(given(plucks([45, [45, 57], 45])), ['back'], 'heard with its octave');
+  assert.deepEqual(given(plucks([[45, 64], [45, 64], [45, 64]], 0.4, { added: [45] })), ['back'], 'over a ringing string');
+});
+
+test('no piece contains a command', () => {
+  for (const song of [ETUDE, SCALE]) {
+    for (const repeats of [false, true]) assert.deepEqual(given(performance(song, { repeats })), []);
+  }
+});
+
+test('the player can go back a bar, repeat it, and take back plucks', () => {
+  const f = new Follower(ETUDE);
+  const playBar = () => {
+    const { visit } = f;
+    const n = f.steps.filter((s) => s.visit === visit).length;
+    for (let i = 0; i < n; i++) f.accept(f.at, i);
+  };
+  playBar();
+  playBar();
+  assert.equal(f.visit, 2);
+  f.goTo(1);
+  assert.equal(f.at, f.steps.findIndex((s) => s.visit === 1));
+  assert.ok(f.state[0].played);
+  assert.ok(!f.state[f.at].played);
+  f.loop = 1;
+  const end = f.steps.findLastIndex((s) => s.visit === 1);
+  playBar();
+  assert.equal(f.visit, 1);
+  assert.equal(f.last, end, 'the last note of the bar still counts for the tempo');
+  f.loop = null;
+  playBar();
+  assert.equal(f.visit, 2);
+  const saved = f.save();
+  f.state[f.at].wrong.push(45);
+  f.accept(f.at, 1);
+  f.load(saved);
+  assert.equal(f.visit, 2);
+  assert.deepEqual(f.state[f.at], { played: false, wrong: [] });
 });
 
 let failed = 0;
