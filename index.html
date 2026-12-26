@@ -21,16 +21,37 @@
     <div class="now">
       <div class="big"><span id="note">–</span><sub id="octave"></sub></div>
       <p id="detail"></p>
-      <div id="tuner"><div class="scale"><i id="needle"></i></div><span id="cents"></span></div>
+      <div id="tuner"><div class="scale"><i id="needle" class="needle"></i></div><span id="cents"></span></div>
     </div>
     <div class="controls">
       <button id="listen" class="main">Start listening</button>
-      <button id="skip" hidden>Skip this step</button>
       <button id="demo">Hear a demo</button>
       <div class="meter" title="Input level"><i id="level"></i></div>
       <p id="status" role="status"></p>
     </div>
   </div>
+
+  <section id="setup" aria-labelledby="setup-title">
+    <div>
+      <p id="setup-count"></p>
+      <h2 id="setup-title" tabindex="-1"></h2>
+      <p id="setup-text"></p>
+      <div id="setup-tuner"><div class="scale"><i id="setup-needle" class="needle"></i></div><strong id="setup-cents"></strong></div>
+      <div id="setup-trial">
+        <p id="setup-heard" aria-live="polite"></p>
+        <label>Notes missing? Move right. Extra notes? Move left. <input id="setup-sensitivity" type="range" min="0" max="100" aria-label="Sensitivity"></label>
+      </div>
+      <p id="setup-state" role="status"></p>
+      <div class="meter" title="Input level"><i id="setup-level"></i></div>
+      <div class="buttons">
+        <button id="setup-next" class="main"></button>
+        <button id="setup-back">Back</button>
+        <button id="setup-over">No, start over</button>
+        <button id="setup-skip">Skip setup</button>
+      </div>
+    </div>
+    <ol id="strings" aria-hidden="true"></ol>
+  </section>
 </header>
 
 <main>
