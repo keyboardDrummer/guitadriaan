@@ -5,7 +5,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 **Open it: https://keyboarddrummer.github.io/guitadriaan/**
 
 - Single notes, ringing arpeggios, chords, hammer-ons and slides
-- Play along with Tárrega's Study in E minor: the score waits for you, slides along, and marks wrong notes
+- Play along with Tárrega's Study in E minor: the score waits for you, slides along with your tempo, marks wrong notes, and shows where you speed up or slow down
 - Follows your own tempo, or records against a metronome
 - Big note display and tuner
 - Plays the written score back to you
@@ -17,7 +17,10 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 - If soft notes are missed, raise the sensitivity.
 - If the tempo comes out twice too fast or slow, use the ½× and 2× buttons.
 - Choose "Eighth triplets" for triplet or shuffle rhythms.
-- Use headphones when the metronome click is on.
+- When playing along, "Tick on every beat" adds a metronome that adjusts to your own tempo at each bar. It starts after a few notes and then keeps going, also when you miss some.
+- If the beat is always a little late or early, use "Shift the beat". Bluetooth headphones in particular add a delay that the browser may not know about.
+- If you miss a note, just play on: the score joins you again where you are.
+- Use headphones when the tick or the metronome click is on.
 
 ## Limits
 
@@ -32,6 +35,7 @@ Play guitar into your microphone and see the notes and rhythm written down as st
 | File | Job |
 | --- | --- |
 | `js/detector.js` | Finds attacks by spectral flux, then pitch by YIN for single notes and a sparse harmonic fit for chords |
+| `js/tempo.js` | Follows the player's tempo through a known piece |
 | `js/song.js`, `js/songscore.js` | The study, following the player through it, and its sliding score |
 | `js/calibrate.js`, `js/setup.js` | Learns the room and the guitar's level, sound and tuning, and the setup screens |
 | `js/rhythm.js` | Estimates and follows the tempo, snaps notes to a grid, splits them into bars |

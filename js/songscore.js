@@ -3,7 +3,10 @@
 import { fingering } from './guitar.js';
 import { SHARP_KEYS } from './score.js';
 
-const HEIGHT = 282;
+const HEIGHT = 276;
+const LEVELS = [0.04, 0.09, 0.16]; // one, two or three arrows; less is ordinary human timing
+const PACE = 16; // height of the arrows in their own drawing
+const SVG = 'http://www.w3.org/2000/svg';
 const TOP = 40;
 const TAB_TOP = 152;
 const SCALE = 1.2;
@@ -21,6 +24,7 @@ function canvas(el, width) {
   return ctx;
 }
 
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LINES = { strokeStyle: 'var(--staff)', fillStyle: 'var(--staff)' };
 
 export class SongScore {
@@ -48,6 +52,15 @@ export class SongScore {
     end.className = 'after';
     this.root.replaceChildren(head, ...this.bars, end);
     this.drawn = [];
+    this.places = []; // per bar, the [tick, x] of each note
+    this.line = document.createElement('i');
+    this.line.className = 'line';
+    this.line.hidden = true;
+    this.x = null;
+    this.track = document.createElementNS(SVG, 'svg');
+    this.track.setAttribute('class', 'track');
+    this.track.setAttribute('aria-hidden', 'true');
+    this.root.append(this.track, this.line);
     this.update(false);
   }
 
@@ -78,7 +91,33 @@ export class SongScore {
     return shown;
   }
 
-  update(smooth = true) {
+  // Moves the line to a position in ticks, and the score along with it.
+  moveLine(tick) {
+    const length = this.song.beats * 12;
+    const visit = Math.min(Math.floor(tick / length), this.follower.steps.at(-1).visit);
+    const { bar } = this.follower.steps.find((s) => s.visit === visit);
+    const inBar = tick - visit * length;
+    const places = [...this.places[bar], [length, this.bars[bar].offsetWidth]];
+    const after = Math.max(1, places.findIndex(([t]) => t > inBar));
+    const [[t0, x0], [t1, x1]] = [places[after - 1], places[after]];
+    const x = this.bars[bar].offsetLeft + x0 + ((x1 - x0) * Math.min(t1 - t0, inBar - t0)) / (t1 - t0);
+    // Move along at full speed, and glide over small corrections; jump only when far off.
+    const step = x - this.aim;
+    const along = step > 0 && step < 25 ? step : 0;
+    const far = this.x === null || Math.abs(x - this.x) > 300;
+    this.x = far ? x : this.x + along + (x - this.x - along) * 0.2;
+    this.aim = x;
+    this.line.hidden = false;
+    this.line.style.transform = `translateX(${this.x}px)`;
+    if (!calm()) this.root.scrollLeft = this.x - this.root.clientWidth * 0.4;
+  }
+
+  hideLine() {
+    this.line.hidden = true;
+    this.x = null;
+  }
+
+  update(smooth = true, tempo = null, metronome = null) {
     const { steps, state, at, done } = this.follower;
     const visits = this.visits();
     this.bars.forEach((el, bar) => {
@@ -91,12 +130,55 @@ export class SongScore {
       this.drawn[bar] = signature;
       this.drawBar(el, bar, items);
     });
+    this.drawTrack(visits, tempo, metronome);
+    // While the line is moving, the score follows that instead.
+    if (!this.line.hidden && !calm()) return;
     const target = done ? this.bars.at(-1) : this.root.querySelector('.next');
     if (!target) return;
     const box = this.root.getBoundingClientRect();
     const left = this.root.scrollLeft + target.getBoundingClientRect().left - box.left - box.width * 0.4;
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm ? 'smooth' : 'instant' });
+    this.root.scrollTo({ left: Math.max(0, left), behavior: smooth && !calm() ? 'smooth' : 'instant' });
+  }
+
+  // Under each played note: a dot when at the metronome's tempo, arrows when faster or slower.
+  // Below that, the tempo of each bar.
+  drawTrack(visits, tempo, metronome) {
+    const length = this.song.beats * 12;
+    const { steps, at: next } = this.follower;
+    const now = steps[next - 1]?.tick ?? -1;
+    const arrows = [];
+    const dots = [];
+    const labels = [];
+    this.bars.forEach((el, bar) => {
+      const from = visits[bar] * length;
+      const bpm = tempo?.between(from, from + length, length * 0.6);
+      if (bpm) labels.push([el.offsetLeft + 6, `♩ = ${Math.round(bpm)}`]);
+      const steady = metronome?.tempos.get(visits[bar]);
+      for (const [tick, inBar] of this.places[bar]) {
+        const x = el.offsetLeft + inBar;
+        if (from + tick > now) continue;
+        // The tempo from a beat before this note to a beat after it.
+        const near = steady && tempo.between(from + tick - 12, from + tick + 12, 12);
+        const change = near ? near / steady - 1 : 0;
+        const count = LEVELS.filter((level) => Math.abs(change) > level).length;
+        if (!count) dots.push(`M${x} ${PACE}h0`);
+        const way = Math.sign(change);
+        for (let i = 0; i < count; i++) arrows.push(`M${x + (i - (count - 1) / 2) * 7 - 3 * way} ${PACE - 6}l${6 * way} 6l${-6 * way} 6`);
+      }
+    });
+    const last = this.bars.at(-1);
+    const add = (tag, attributes, text = '') => {
+      const el = document.createElementNS(SVG, tag);
+      for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
+      el.textContent = text;
+      return el;
+    };
+    this.track.setAttribute('width', last.offsetLeft + last.offsetWidth);
+    this.track.replaceChildren(
+      add('path', { d: dots.join(''), class: 'dots' }),
+      add('path', { d: arrows.join(''), class: 'arrows' }),
+      ...labels.map(([x, text]) => add('text', { x, y: 52 }, text)),
+    );
   }
 
   drawBar(el, bar, items) {
@@ -181,6 +263,7 @@ export class SongScore {
     voices[1].draw(ctx, stave);
     voices[2].draw(ctx, tab);
     for (const part of [...beams, ...tuplets]) part.setContext(ctx).draw();
+    this.places[bar] = items.map(({ step }, i) => [step.tick, (upper[i].getAbsoluteX() + 6) * SCALE]);
     for (const [note, mark] of marks) note.getSVGElement()?.classList.add(mark);
   }
 }

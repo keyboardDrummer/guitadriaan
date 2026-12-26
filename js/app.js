@@ -5,13 +5,14 @@ import { Setup } from './setup.js';
 import { Score } from './score.js';
 import { demoNotes, render } from './synth.js';
 import { ETUDE, Follower, performance as perform } from './song.js';
+import { Metronome, TempoTracker } from './tempo.js';
 import { SongScore } from './songscore.js';
 
 const $ = (id) => document.getElementById(id);
 const score = new Score($('score'));
 
-const SAVED = ['music', 'repeats', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'click'];
-let settings = { music: 'free', repeats: false, mode: 'auto', bpm: 90, beats: 4, grid: 'sixteenth', names: 'sharps', sensitivity: 50, click: true };
+const SAVED = ['music', 'repeats', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'click', 'tick', 'shift'];
+let settings = { music: 'free', repeats: false, mode: 'auto', bpm: 90, beats: 4, grid: 'sixteenth', names: 'sharps', sensitivity: 50, click: true, tick: false, shift: 30 }; // shift in milliseconds: browsers add about this much without saying so
 try {
   settings = { ...settings, ...JSON.parse(localStorage.getItem('guitadriaan') ?? '{}') };
 } catch {
@@ -43,9 +44,16 @@ let written = { bpm: null, notes: [] };
 
 // Playing along with a piece, or free playing when null.
 let follower = null;
+const tempo = new TempoTracker();
+const metronome = new Metronome(ETUDE.beats * 12);
+function resetTempo() {
+  tempo.reset();
+  metronome.reset();
+}
 const songScore = new SongScore($('song'), (bar) => {
   if (session?.kind === 'demo') return;
   follower.restart(follower.steps.findIndex((s) => s.bar === bar));
+  resetTempo();
   showProgress(false);
 });
 const beatsPerBar = () => (follower ? ETUDE.beats : settings.beats);
@@ -74,14 +82,49 @@ function redraw() {
 }
 
 function showProgress(smooth = true) {
-  songScore.update(smooth);
+  songScore.update(smooth, tempo, metronome);
   const { rightCount, wrongCount, steps, done, at } = follower;
   const wrong = `${wrongCount} wrong ${wrongCount === 1 ? 'note' : 'notes'}`;
   $('progress').textContent = done ? `Finished: ${rightCount} of ${steps.length} played, ${wrong}` : `Bar ${steps[at].bar + 1} of ${ETUDE.bars.length}, ${wrong}`;
+  $('song-tempo').textContent = `♩ = ${settings.mode === 'click' ? settings.bpm : metronome.bpm ? Math.round(metronome.bpm) : '–'}`;
   updateButtons();
 }
 
+// Lights up the tempo on a beat.
+function flash() {
+  $('song-tempo').classList.add('on');
+  setTimeout(() => $('song-tempo').classList.remove('on'), 130);
+}
+
+// Keeps the line moving at the player's tempo. `now` gives the time on the clock of the notes,
+// and `delay` how long it takes before the player hears a sound we send out.
+function runLine(now, delay = 0) {
+  if (!follower) return;
+  const own = session;
+  let ticked = -Infinity; // when the last beat sounded
+  const step = () => {
+    if (session !== own || !follower) return songScore.hideLine();
+    const next = follower.steps[follower.at];
+    if (next) songScore.moveLine(tempo.position(now(), next.tick));
+    // Once the tempo is known the beats keep coming, whether or not notes are missed.
+    if (settings.mode === 'auto' && next && metronome.bpm) {
+      const beat = metronome.nextBeat(now() + delay - 0.03, ticked);
+      const time = metronome.timeOf(beat * 12);
+      const wait = time - now() - delay;
+      if (wait < 0.1) {
+        const first = beat % ETUDE.beats === 0;
+        if (settings.tick) soundClick(ctx.currentTime + Math.max(0, wait), first);
+        setTimeout(flash, (wait + delay) * 1000);
+        ticked = time;
+      }
+    }
+    requestAnimationFrame(step);
+  };
+  step();
+}
+
 function openMusic() {
+  resetTempo();
   follower = settings.music === 'etude' ? new Follower(ETUDE, settings) : null;
   document.body.dataset.music = settings.music;
   showSettings();
@@ -147,12 +190,17 @@ function makeDetector(sampleRate, startTime, delay, options) {
     sampleRate,
     (e) => {
       if (e.type === 'frame') return showFrame(e);
-      const time = startTime + e.time - delay;
+      // The player can correct for delays that the browser does not know about.
+      const time = startTime + e.time - delay - (session?.kind === 'mic' ? settings.shift / 1000 : 0);
       if (e.type === 'note') {
         notes.push({ id: e.id, time, end: null, midis: e.midis });
         showNow(e.midis);
         if (follower) {
-          follower.hear(e);
+          tempo.stir(time);
+          if (follower.hear({ ...e, time, perTick: tempo.steady }) === 'right') {
+            tempo.hear(follower.steps[follower.at - 1].tick, time, follower.at - 1);
+            metronome.follow(tempo);
+          }
           showProgress();
         }
       } else {
@@ -182,7 +230,10 @@ function begin(kind, message) {
   redraw();
   if (follower) {
     // Carry on where the player left off, unless that was the end.
-    if (follower.done || kind === 'demo') follower.restart();
+    if (follower.done || kind === 'demo') {
+      follower.restart();
+      resetTempo();
+    }
     showProgress(false);
   }
   session = { kind, stop() {} };
@@ -239,7 +290,9 @@ async function listen({ setUp = false } = {}) {
   let stopClick = null;
   const ready = click ? 'Counting in one bar…' : follower ? 'Listening. The score waits for you and moves on with each right note.' : 'Listening. Play something.';
   begin('mic', ready);
-  const delay = click ? (ctx.outputLatency || 0) + (ctx.baseLatency || 0) + (track.getSettings().latency || 0) : 0;
+  // How much later the microphone hears the player than the player hears a click.
+  const sending = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+  const delay = click || follower ? sending + (track.getSettings().latency || 0) : 0;
   const source = ctx.createMediaStreamSource(stream);
   const node = new AudioWorkletNode(ctx, 'capture', { numberOfOutputs: 0 });
   let detector = null;
@@ -275,6 +328,7 @@ async function listen({ setUp = false } = {}) {
     });
   } else if (click) stopClick = startClick();
   track.onended = () => session === own && finish('The microphone was disconnected.');
+  runLine(() => ctx.currentTime - sending, sending);
   own.stop = () => {
     setup?.close();
     detector?.flush();
@@ -302,6 +356,17 @@ async function listDevices(stream) {
   $('device-field').hidden = inputs.length < 2;
 }
 
+// Higher than any guitar note, so it cannot be mistaken for one.
+function soundClick(time, first) {
+  const osc = new OscillatorNode(ctx, { frequency: first ? 3500 : 2600 });
+  const gain = new GainNode(ctx, { gain: 0.25 });
+  gain.gain.setValueAtTime(0.25, time);
+  gain.gain.exponentialRampToValueAtTime(0.001, time + 0.03);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(time);
+  osc.stop(time + 0.04);
+}
+
 function startClick() {
   const { bpm } = settings;
   const beats = beatsPerBar();
@@ -314,16 +379,7 @@ function startClick() {
     while (first + next * beat < ctx.currentTime + 0.3) {
       const time = Math.max(ctx.currentTime, first + next * beat);
       queue.push({ time, beat: next % beats, bar: Math.floor(next / beats) });
-      if (settings.click) {
-        // Higher than any guitar note, so it cannot be mistaken for one.
-        const osc = new OscillatorNode(ctx, { frequency: next % beats ? 2600 : 3500 });
-        const gain = new GainNode(ctx, { gain: 0.25 });
-        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.03);
-        gain.gain.setValueAtTime(0.25, time);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(time);
-        osc.stop(time + 0.04);
-      }
+      if (settings.click) soundClick(time, next % beats === 0);
       next++;
     }
   };
@@ -333,6 +389,7 @@ function startClick() {
   const paint = () => {
     while (queue.length && queue[0].time <= ctx.currentTime) {
       const now = queue.shift();
+      flash();
       [...$('beats-row').children].forEach((el, i) => el.classList.toggle('on', i === now.beat));
       if (now.bar === 1 && now.beat === 0) say('Listening. Play along with the beat.');
     }
@@ -367,11 +424,12 @@ function playSamples(samples, onEnd) {
 async function demo() {
   await audio();
   if (!follower) update({ mode: 'auto', beats: 4, grid: 'sixteenth' });
-  begin('demo', follower ? 'A synthesised guitar plays the study, with two wrong notes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
-  const samples = render(follower ? perform(ETUDE, { slips: { 13: 65, 60: 70 } }) : demoNotes(), ctx.sampleRate);
+  begin('demo', follower ? 'A synthesised guitar plays the study, with two wrong notes and some tempo changes on purpose.' : 'A synthesised guitar plays Ode to Joy, and the app writes down what it hears.');
+  const samples = render(follower ? perform(ETUDE, { slips: { 13: 65, 60: 70 }, pace: { 8: 1.2, 12: 0.95 } }) : demoNotes(), ctx.sampleRate);
   const detector = makeDetector(ctx.sampleRate, 0, 0, {});
   const player = playSamples(samples, () => session === own && finish('That was the demo. Now try your own guitar.'));
   const own = session;
+  runLine(() => ctx.currentTime - player.start);
   let sent = 0;
   let frame;
   const feed = () => {
@@ -432,11 +490,12 @@ function update(change) {
 
 function showSettings() {
   $('repeats').checked = settings.repeats;
-  for (const key of ['music', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity']) {
+  for (const key of ['music', 'mode', 'bpm', 'beats', 'grid', 'names', 'sensitivity', 'shift']) {
     if (document.activeElement !== $(key) || $(key).type !== 'number') $(key).value = settings[key];
   }
   $('setup-sensitivity').value = settings.sensitivity;
   $('click').checked = settings.click;
+  $('tick').checked = settings.tick;
   document.body.dataset.mode = settings.mode;
   $('beats-row').replaceChildren(...Array.from({ length: beatsPerBar() }, () => document.createElement('i')));
 }
@@ -461,6 +520,7 @@ $('clear').onclick = () => {
 };
 $('restart').onclick = () => {
   follower.restart();
+  resetTempo();
   showProgress();
 };
 const changeMusic = (change) => {
@@ -513,6 +573,8 @@ $('grid').onchange = (e) => update({ grid: e.target.value });
 $('names').onchange = (e) => update({ names: e.target.value });
 for (const id of ['sensitivity', 'setup-sensitivity']) $(id).oninput = (e) => update({ sensitivity: +e.target.value });
 $('click').onchange = (e) => update({ click: e.target.checked });
+$('shift').oninput = (e) => update({ shift: +e.target.value });
+$('tick').onchange = (e) => update({ tick: e.target.checked });
 $('device').onchange = () => session?.kind === 'mic' && finish('Microphone changed. Start listening again.');
 
 openMusic();
