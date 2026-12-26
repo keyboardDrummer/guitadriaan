@@ -12,53 +12,47 @@
 </head>
 <body>
 <header>
-  <div class="top">
-    <h1>Guitadriaan</h1>
-    <p>Play your guitar and see the notes and rhythm written down.</p>
+  <h1>Guitadriaan</h1>
+  <div class="now">
+    <div class="big"><span id="note">–</span><sub id="octave"></sub></div>
+    <p id="detail"></p>
+    <div id="tuner"><div class="scale"><i id="needle" class="needle"></i></div><span id="cents"></span></div>
   </div>
-
-  <div class="stage">
-    <div class="now">
-      <div class="big"><span id="note">–</span><sub id="octave"></sub></div>
-      <p id="detail"></p>
-      <div id="tuner"><div class="scale"><i id="needle" class="needle"></i></div><span id="cents"></span></div>
-    </div>
-    <div class="controls">
-      <button id="listen" class="main">Start listening</button>
-      <button id="demo">Hear a demo</button>
-      <div class="meter" title="Input level"><i id="level"></i></div>
-      <p id="status" role="status"></p>
-    </div>
-  </div>
-
-  <section id="setup" aria-labelledby="setup-title">
-    <div>
-      <p id="setup-count"></p>
-      <h2 id="setup-title" tabindex="-1"></h2>
-      <p id="setup-text"></p>
-      <div id="setup-tuner"><div class="scale"><i id="setup-needle" class="needle"></i></div><strong id="setup-cents"></strong></div>
-      <div id="setup-trial">
-        <p id="setup-heard" aria-live="polite"></p>
-        <label>Notes missing? Move right. Extra notes? Move left. <input id="setup-sensitivity" type="range" min="0" max="100" aria-label="Sensitivity"></label>
-      </div>
-      <p id="setup-state" role="status"></p>
-      <div class="meter" title="Input level"><i id="setup-level"></i></div>
-      <div class="buttons">
-        <button id="setup-next" class="main"></button>
-        <button id="setup-back">Back</button>
-        <button id="setup-over">No, start over</button>
-        <button id="setup-skip">Skip setup</button>
-      </div>
-    </div>
-    <ol id="strings" aria-hidden="true"></ol>
-  </section>
+  <button id="demo">Hear a demo</button>
+  <button id="listen" aria-pressed="false" aria-label="Microphone" title="Microphone">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/><path class="off" d="M4 3l16 18"/></svg>
+    <span class="meter"><i id="level"></i></span>
+  </button>
 </header>
+<p id="status" role="status"></p>
 
+<section id="setup" aria-labelledby="setup-title">
+  <div>
+    <p id="setup-count"></p>
+    <h2 id="setup-title" tabindex="-1"></h2>
+    <p id="setup-text"></p>
+    <div id="setup-tuner"><div class="scale"><i id="setup-needle" class="needle"></i></div><strong id="setup-cents"></strong></div>
+    <div id="setup-trial">
+      <p id="setup-heard" aria-live="polite"></p>
+      <label>Notes missing? Move right. Extra notes? Move left. <input id="setup-sensitivity" type="range" min="0" max="100" aria-label="Sensitivity"></label>
+    </div>
+    <p id="setup-state" role="status"></p>
+    <div class="meter" title="Input level"><i id="setup-level"></i></div>
+    <div class="buttons">
+      <button id="setup-next" class="main"></button>
+      <button id="setup-back">Back</button>
+      <button id="setup-over">No, start over</button>
+      <button id="setup-skip">Skip setup</button>
+    </div>
+  </div>
+  <ol id="strings" aria-hidden="true"></ol>
+</section>
 <main>
   <section class="settings" aria-label="Settings">
     <label>Music
       <select id="music">
         <option value="free">Free playing</option>
+        <option value="scale">Level 1: G major scale</option>
         <option value="etude">Tárrega: Study in E minor</option>
       </select>
     </label>
@@ -86,30 +80,47 @@
       <select id="names"><option value="sharps">Sharps ♯</option><option value="flats">Flats ♭</option></select>
     </label>
     <label>Sensitivity <input id="sensitivity" type="range" min="0" max="100"></label>
+    <button id="invite">Play with someone</button>
     <button id="recalibrate">Set up microphone again</button>
     <label id="device-field" hidden>Microphone <select id="device"></select></label>
     <label class="check click-only"><input id="click" type="checkbox"> Click sound (use headphones)</label>
-    <label class="check song-only"><input id="repeats" type="checkbox"> Play the repeats</label>
+    <label class="check song-only auto-only"><input id="tick" type="checkbox"> Tick on every beat (use headphones)</label>
+    <label class="beat-only" title="Some microphones and headphones add a delay that the browser does not know about">Shift the beat: later ‹ › earlier <input id="shift" type="range" min="-100" max="300" step="10"></label>
+    <label class="check etude-only"><input id="repeats" type="checkbox"> Play the repeats</label>
+  </section>
+
+  <section id="game" aria-label="Play with someone" hidden>
+    <p id="game-text" role="status"></p>
+    <p id="game-ask">To connect you, your browser contacts PeerJS, a free public service. PeerJS and the other player’s browser can then see your IP address. Only the notes you get right or miss and your place in the score are sent, never sound.</p>
+    <p id="game-link"><input id="game-url" readonly aria-label="Link for the other player"><button id="game-copy">Copy link</button></p>
+    <div id="duet">
+      <div class="names"><span>You</span><span>Other player</span></div>
+      <ol id="pairs"></ol>
+      <strong id="streak" role="status"></strong>
+    </div>
+    <p><button id="game-yes"></button> <button id="game-no"></button></p>
   </section>
 
   <section class="paper" aria-label="Score">
     <div class="bar">
       <strong id="tempo" class="free-only">♩ = –</strong>
+      <strong id="song-tempo" class="song-only" title="The metronome, in beats per minute. It adjusts to you at each bar.">♩ = –</strong>
       <strong id="progress" class="song-only" role="status"></strong>
       <span class="auto-only free-only"><button id="half" title="Halve the tempo">½×</button><button id="double" title="Double the tempo">2×</button></span>
       <span id="beats-row" class="click-only" aria-hidden="true"></span>
-      <span class="push song-only"><button id="restart">Start again</button></span>
       <span class="push free-only"><button id="play">Play it back</button><button id="undo">Remove last note</button><button id="clear">Clear</button></span>
     </div>
+    <div id="commands" class="song-only" role="group" aria-label="Commands, by guitar or by button"></div>
+    <p id="hint" class="song-only" role="status"></p>
     <div id="score" class="free-only" role="img"></div>
     <div id="song" class="song-only"></div>
-    <p id="song-key" class="song-only"><b class="played">Played</b> <b class="next">Next note</b> <b class="wrong">✕ Wrong note</b> Click a bar to start from there.</p>
+    <p id="song-key" class="song-only"><b class="played">Played</b> <b class="next">Next note</b> <b class="wrong">✕ Wrong note</b> <b>› Faster</b> <b>‹ Slower</b> than the metronome, which adjusts to you at each bar. Click a bar to start from there.</p>
     <p id="empty" class="free-only">Your music appears here. Starting a new recording replaces the last one.</p>
   </section>
 </main>
 
 <footer>
-  <p>Sound is analysed in your browser and never leaves your device. Works best in standard tuning, close to the microphone, one clear note or chord at a time.</p>
+  <p>Sound is analysed in your browser and never leaves your device. If you play with someone, only your results and your place in the score are sent to them. Works best in standard tuning, close to the microphone, one clear note or chord at a time.</p>
   <p><a href="https://github.com/keyboardDrummer/guitadriaan">Source on GitHub</a></p>
 </footer>
 </body>

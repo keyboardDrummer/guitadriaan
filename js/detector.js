@@ -393,7 +393,7 @@ export class GuitarDetector {
     // A second opinion for callers that know what to expect: only what this attack added. It finds
     // quiet notes under a loud ringing bass, but is less sure about the same note played again.
     const gains = spectralPeaks(after, binHz, before);
-    const added = this.gained(after, before, midis, binHz) ? midis : polyphonic(gains);
+    const added = this.growth(after, before, midis, binHz) > 1.8 ? midis : polyphonic(gains);
     const gainedAt = (midi) => {
       const f0 = midiToFreq(midi);
       return gains.some((p) => p.amp > 0.35 && Math.abs(p.freq / f0 - 1) < 0.02);
@@ -404,10 +404,15 @@ export class GuitarDetector {
     // Sounds that are too soft or not string-like are not the guitar; what was ringing rings on.
     // A shorter recording gives blurrier harmonics.
     const pure = purity(after, before, binHz, midis, (1.6 * sr) / len, this.tunings);
+    // A string plucked again while it rings adds little, and part of that is the pluck itself. But it
+    // does get louder again, which a knock would not do.
+    const again = this.current?.midis.length === 1 && midis.length === 1 && midis[0] === this.current.midis[0];
+    const grown = again && this.pluckedAgain(sample, until, midis, binHz);
     const { offset, spread } = misfit(after, binHz, midis);
-    if (peak < this.minLevel || pure < this.minPurity || Math.hypot(offset, spread) > this.maxMisfit) return;
+    if (peak < this.minLevel || (pure < this.minPurity && !grown) || Math.hypot(offset, spread) > this.maxMisfit) return;
     if (this.current) this.end(sample);
-    this.emit(sample, midis, peak, { added, gainedAt, purity: pure, offset, spread });
+    const struck = midis.length === 1 ? this.struck(sample, until, midis[0], binHz) : 1;
+    this.emit(sample, midis, peak, { struck, added, gainedAt, purity: pure, offset, spread });
   }
 
   identify(from, len, after, before, binHz) {
@@ -426,8 +431,33 @@ export class GuitarDetector {
     return polyphonic(peaks);
   }
 
-  // Did the attack make these notes' own partials clearly louder?
-  gained(after, before, midis, binHz) {
+  // Compares the note just before the attack with just after it, past the noise of the pluck.
+  pluckedAgain(sample, until, midis, binHz) {
+    const around = this.around(sample, until);
+    return !!around && this.growth(...around, midis, binHz) > 1.25;
+  }
+
+  // The share of a note's partials that got louder: nearly all when its own string was plucked, but
+  // few when another note is mistaken for a string that rings on.
+  struck(sample, until, midi, binHz) {
+    const around = this.around(sample, until);
+    if (!around) return 0;
+    const partials = [1, 2, 3, 4, 5, 6].map((h) => around.map((mag) => peakNear(mag, h * midiToFreq(midi), binHz)));
+    const loudest = Math.max(...partials.map(([now]) => now));
+    const clear = partials.filter(([now]) => now > 0.1 * loudest);
+    return clear.filter(([now, then]) => now > 1.15 * then).length / clear.length;
+  }
+
+  // The spectrum just after an attack and just before it.
+  around(sample, until) {
+    const len = 2048;
+    const from = sample + Math.round(0.025 * this.sr);
+    if (from + len > until) return null;
+    return [from, sample - Math.round(0.012 * this.sr) - len].map((s) => this.chordFFT.magnitudes(this.buf, this.at(s), len));
+  }
+
+  // How much louder the attack made these notes' own partials, as a ratio of energy.
+  growth(after, before, midis, binHz) {
     let now = 0;
     let then = 0;
     for (const midi of midis) {
@@ -436,7 +466,7 @@ export class GuitarDetector {
         then += peakNear(before, h * midiToFreq(midi), binHz) ** 2;
       }
     }
-    return now > then * 1.8;
+    return now / (then + 1e-12);
   }
 
   singlePitch(from, len) {
